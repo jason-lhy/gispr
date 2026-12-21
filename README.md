@@ -16,6 +16,14 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Optional Launch at Login toggle powered by `SMAppService.mainApp`.
 - Opens the main window on launch and reopen, and stays running in the background with hotkeys active when the window is closed.
 
+## Meeting Notes (v2)
+
+- Captures microphone (`AVAudioEngine`) and system audio (`ScreenCaptureKit`) simultaneously, writing 16kHz mono WAV chunks to disk every 10 minutes under `~/Library/Application Support/Gispr/Meetings/`.
+- Uploads chunks larger than 4 MB via the Gemini Files API resumable upload endpoint and deletes temporary remote files after transcription.
+- Transcribes with `gemini-transcribe-1` (`VERBATIM` + speaker diarization) and generates structured Markdown notes (Summary, Key Decisions, Action Items, Open Questions) with `gemini-3.5-flash`.
+- Retains saved chunks on failure for one-click retry, supports regenerating summaries, and exports `.md` files.
+- Requires **Screen & System Audio Recording** permission in **Permissions** to capture remote participants.
+
 ## Build and run
 
 Requirements are macOS 14 or newer and Swift 6 (no external SwiftPM dependencies).

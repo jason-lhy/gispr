@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let controller: DictationSessionController
+    let meetingController: MeetingSessionController
     let permissions: PermissionsManager
     let launchAtLogin: LaunchAtLoginManager
     let localModels: LocalModelManager
@@ -28,6 +29,9 @@ struct SettingsView: View {
             dictationTab
                 .tabItem { Label("Dictation", systemImage: "waveform") }
 
+            MeetingsView(meetingController: meetingController, permissions: permissions)
+                .tabItem { Label("Meetings", systemImage: "person.2.wave.2") }
+
             permissionsTab
                 .tabItem { Label("Permissions", systemImage: "lock.shield") }
 
@@ -35,7 +39,7 @@ struct SettingsView: View {
                 .tabItem { Label("History", systemImage: "clock") }
         }
         .padding(16)
-        .frame(width: 560, height: 560)
+        .frame(width: 680, height: 580)
         .onAppear {
             if apiKeyDraft.isEmpty {
                 apiKeyDraft = keychain.cachedKeychainKey ?? ""
@@ -298,6 +302,19 @@ struct SettingsView: View {
                     },
                     settingsAction: {
                         permissions.openAccessibilitySettings()
+                    }
+                )
+
+                permissionRow(
+                    title: "Screen & System Audio Recording",
+                    description: "Needed in Meetings to capture remote participants via ScreenCaptureKit.",
+                    granted: permissions.screenRecordingAuthorized,
+                    grantTitle: "Grant Access",
+                    grantAction: {
+                        permissions.requestScreenRecordingPermission()
+                    },
+                    settingsAction: {
+                        permissions.openScreenRecordingSettings()
                     }
                 )
 

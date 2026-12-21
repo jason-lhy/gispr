@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MenuBarView: View {
     let controller: DictationSessionController
+    let meetingController: MeetingSessionController
     let permissions: PermissionsManager
     let localModels: LocalModelManager
     let keychain: KeychainStore
@@ -69,6 +70,27 @@ struct MenuBarView: View {
             .buttonStyle(.borderedProminent)
             .tint(isRecording ? .red : .accentColor)
             .disabled(isBusyProcessing)
+
+            Button {
+                Task {
+                    if meetingController.isRecording {
+                        await meetingController.stopAndProcessMeeting()
+                    } else {
+                        await meetingController.startMeeting()
+                    }
+                }
+            } label: {
+                HStack {
+                    Image(systemName: meetingController.isRecording ? "stop.circle.fill" : "record.circle")
+                    Text(meetingController.isRecording ? "Stop meeting & summarize" : (meetingController.isProcessing ? "Processing meeting..." : "Start meeting recording"))
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+            }
+            .buttonStyle(.bordered)
+            .tint(meetingController.isRecording ? .red : .secondary)
+            .disabled(meetingController.isProcessing)
 
             Divider()
 

@@ -9,15 +9,17 @@ final class AppContainer {
     let launchAtLogin = LaunchAtLoginManager()
     let localModels = LocalModelManager()
     let controller: DictationSessionController
+    let meetingController: MeetingSessionController
     let hotkeyMonitor: GlobalHotkeyMonitor
     let hudController: FloatingHUDController
 
     init() {
+        let localProvider = WhisperKitTranscriptionProvider(localModels: localModels)
         let controller = DictationSessionController(
             recorder: MicrophoneAudioRecorder(),
             provider: RoutingTranscriptionProvider(
                 gemini: GeminiTranscriptionProvider(),
-                local: WhisperKitTranscriptionProvider(localModels: localModels)
+                local: localProvider
             ),
             injector: PasteInjector(),
             apiKeyReader: keychain,
@@ -25,6 +27,14 @@ final class AppContainer {
             historyStore: HistoryStore()
         )
         self.controller = controller
+        self.meetingController = MeetingSessionController(
+            capture: MeetingAudioCapture(),
+            aiService: GeminiMeetingService(),
+            localFallbackProvider: localProvider,
+            apiKeyReader: keychain,
+            settingsProvider: { controller.settings },
+            store: MeetingStore()
+        )
         self.hotkeyMonitor = GlobalHotkeyMonitor(binding: controller.settings.hotkey) { [weak controller] event in
             controller?.handleHotkeyEvent(event)
         }
@@ -69,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let settingsView = SettingsView(
             controller: container.controller,
+            meetingController: container.meetingController,
             permissions: container.permissions,
             launchAtLogin: container.launchAtLogin,
             localModels: container.localModels,
@@ -88,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Gispr"
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 560, height: 560))
+        window.setContentSize(NSSize(width: 680, height: 580))
         window.center()
 
         let controller = NSWindowController(window: window)
@@ -105,6 +116,7 @@ struct GisprApp: App {
         MenuBarExtra("Gispr", systemImage: menuBarSymbolName) {
             MenuBarView(
                 controller: appDelegate.container.controller,
+                meetingController: appDelegate.container.meetingController,
                 permissions: appDelegate.container.permissions,
                 localModels: appDelegate.container.localModels,
                 keychain: appDelegate.container.keychain,
@@ -117,7 +129,10 @@ struct GisprApp: App {
     }
 
     private var menuBarSymbolName: String {
-        switch appDelegate.container.controller.state {
+        if appDelegate.container.meetingController.isRecording {
+            return "record.circle.fill"
+        }
+        return switch appDelegate.container.controller.state {
         case .recording: "mic.circle.fill"
         case .transcribing, .injecting: "waveform.circle.fill"
         case .failed: "exclamationmark.circle.fill"
