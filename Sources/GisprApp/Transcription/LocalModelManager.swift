@@ -136,9 +136,9 @@ final class LocalModelManager {
         let kit = try await loadIfDownloaded(variant: variant)
 
         var promptTokens: [Int]?
-        let vocab = AppSettings.normalizeVocabulary(customVocabulary)
-        if !vocab.isEmpty, let tokenizer = kit.tokenizer {
-            let encoded = tokenizer.encode(text: vocab.joined(separator: ", "))
+        if let tokenizer = kit.tokenizer {
+            let prompt = TextPostProcessor.whisperConditioningPrompt(vocabulary: customVocabulary)
+            let encoded = tokenizer.encode(text: prompt)
                 .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
             if !encoded.isEmpty {
                 promptTokens = encoded
