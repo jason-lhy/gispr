@@ -11,21 +11,168 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
     private static let targetSampleRate: Double = 16_000
     private static let targetChannelCount: AVAudioChannelCount = 1
 
-    private struct CaptureState: Sendable {
+    private struct CaptureState: @unchecked Sendable {
         var pcmData = Data()
         var isRecording = false
+        var onLevel: (@Sendable (Float) -> Void)?
+        var startError: Error?
     }
 
+    private let audioQueue = DispatchQueue(label: "com.gispr.microphone", qos: .userInteractive)
     private let stateLock = OSAllocatedUnfairLock(initialState: CaptureState())
+
     private var engine: AVAudioEngine?
+    private var converter: AVAudioConverter?
+    private var inputFormat: AVAudioFormat?
+    private var configObserver: NSObjectProtocol?
+    private var needsRebuildAfterStop = false
+
+    deinit {
+        if let observer = configObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func prewarmIfAuthorized() {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            return
+        }
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            guard !self.stateLock.withLock({ $0.isRecording }) else { return }
+            try? self.ensurePreparedEngineOnAudioQueue()
+        }
+    }
 
     func startRecording(onLevel: @escaping @Sendable (Float) -> Void) throws {
-        stopEngineIfRunning()
+        let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        if authStatus == .denied || authStatus == .restricted {
+            throw RecorderError.permissionDenied
+        }
 
-        let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+        stateLock.withLock { state in
+            state.pcmData.removeAll(keepingCapacity: true)
+            state.isRecording = true
+            state.onLevel = onLevel
+            state.startError = nil
+        }
+
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.stateLock.withLock({ $0.isRecording }) else { return }
+
+            do {
+                try self.ensurePreparedEngineOnAudioQueue()
+                self.converter?.reset()
+                guard let engine = self.engine else {
+                    throw RecorderError.noInputDevice
+                }
+                if !engine.isRunning {
+                    try engine.start()
+                }
+            } catch {
+                self.teardownEngineOnAudioQueue()
+                do {
+                    try self.ensurePreparedEngineOnAudioQueue()
+                    self.converter?.reset()
+                    guard let engine = self.engine else {
+                        throw RecorderError.noInputDevice
+                    }
+                    try engine.start()
+                } catch {
+                    self.stateLock.withLock { state in
+                        state.startError = error
+                    }
+                }
+            }
+        }
+    }
+
+    func stopRecording() throws -> AudioClip {
+        stateLock.withLock { state in
+            state.isRecording = false
+            state.onLevel = nil
+        }
+
+        audioQueue.sync {
+            engine?.stop()
+            if needsRebuildAfterStop {
+                teardownEngineOnAudioQueue()
+            }
+        }
+
+        let (pcmBytes, startError) = stateLock.withLock { state -> (Data, Error?) in
+            let data = state.pcmData
+            let err = state.startError
+            state.pcmData.removeAll(keepingCapacity: false)
+            state.startError = nil
+            return (data, err)
+        }
+
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            guard !self.stateLock.withLock({ $0.isRecording }) else { return }
+            if let engine = self.engine, !self.needsRebuildAfterStop {
+                if !engine.isRunning {
+                    engine.prepare()
+                }
+            } else {
+                try? self.ensurePreparedEngineOnAudioQueue()
+            }
+        }
+
+        if pcmBytes.isEmpty, let startError {
+            throw startError
+        }
+
+        let bytesPerSecond = Self.targetSampleRate * Double(MemoryLayout<Int16>.size)
+        let duration = Double(pcmBytes.count) / bytesPerSecond
+        let wavData = WAVEncoder.encodePCM16Bytes(
+            pcmBytes,
+            sampleRate: Int(Self.targetSampleRate),
+            channelCount: Int(Self.targetChannelCount)
+        )
+        return AudioClip(
+            wavData: wavData,
+            durationSeconds: duration,
+            sampleRate: Int(Self.targetSampleRate),
+            channelCount: Int(Self.targetChannelCount),
+            source: .microphone
+        )
+    }
+
+    func cancelRecording() {
+        stateLock.withLock { state in
+            state.isRecording = false
+            state.onLevel = nil
+            state.pcmData.removeAll(keepingCapacity: false)
+            state.startError = nil
+        }
+
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            guard !self.stateLock.withLock({ $0.isRecording }) else { return }
+            self.engine?.stop()
+            if self.needsRebuildAfterStop {
+                self.teardownEngineOnAudioQueue()
+                try? self.ensurePreparedEngineOnAudioQueue()
+            } else if let engine = self.engine, !engine.isRunning {
+                engine.prepare()
+            }
+        }
+    }
+
+    private func ensurePreparedEngineOnAudioQueue() throws {
+        if engine != nil, converter != nil, !needsRebuildAfterStop {
+            return
+        }
+
+        teardownEngineOnAudioQueue()
+
+        let newEngine = AVAudioEngine()
+        let inputNode = newEngine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
             throw RecorderError.noInputDevice
         }
 
@@ -34,20 +181,18 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
             sampleRate: Self.targetSampleRate,
             channels: Self.targetChannelCount,
             interleaved: true
-        ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        ), let newConverter = AVAudioConverter(from: format, to: targetFormat) else {
             throw RecorderError.converterSetupFailed
         }
 
-        stateLock.withLock { state in
-            state.pcmData.removeAll(keepingCapacity: true)
-            state.isRecording = true
-        }
-
         let lock = stateLock
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
-            guard lock.withLock({ $0.isRecording }) else { return }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            let activeCallback = lock.withLock { state -> (@Sendable (Float) -> Void)? in
+                state.isRecording ? state.onLevel : nil
+            }
+            guard let activeCallback else { return }
 
-            let ratio = targetFormat.sampleRate / inputFormat.sampleRate
+            let ratio = targetFormat.sampleRate / format.sampleRate
             let estimatedFrames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 16
             guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: estimatedFrames) else {
                 return
@@ -56,7 +201,7 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
             let inputBox = UncheckedBuffer(buffer: buffer)
             let consumedFlag = OSAllocatedUnfairLock(initialState: false)
             var error: NSError?
-            let status = converter.convert(to: converted, error: &error) { _, outStatus in
+            let status = newConverter.convert(to: converted, error: &error) { _, outStatus in
                 let alreadyConsumed = consumedFlag.withLock { flag -> Bool in
                     if flag { return true }
                     flag = true
@@ -93,62 +238,58 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
                     state.pcmData.append(chunk)
                 }
             }
-            onLevel(displayLevel)
+            activeCallback(displayLevel)
         }
 
-        engine.prepare()
-        try engine.start()
-        self.engine = engine
+        let observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: newEngine,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.audioQueue.async { [weak self] in
+                guard let self else { return }
+                self.needsRebuildAfterStop = true
+                if !self.stateLock.withLock({ $0.isRecording }) {
+                    self.teardownEngineOnAudioQueue()
+                    try? self.ensurePreparedEngineOnAudioQueue()
+                }
+            }
+        }
+
+        newEngine.prepare()
+        self.engine = newEngine
+        self.converter = newConverter
+        self.inputFormat = format
+        self.configObserver = observer
+        self.needsRebuildAfterStop = false
     }
 
-    func stopRecording() throws -> AudioClip {
-        stopEngineIfRunning()
-        let pcmBytes = stateLock.withLock { state -> Data in
-            state.isRecording = false
-            let data = state.pcmData
-            state.pcmData.removeAll(keepingCapacity: false)
-            return data
+    private func teardownEngineOnAudioQueue() {
+        if let observer = configObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configObserver = nil
         }
-
-        let bytesPerSecond = Self.targetSampleRate * Double(MemoryLayout<Int16>.size)
-        let duration = Double(pcmBytes.count) / bytesPerSecond
-        let wavData = WAVEncoder.encodePCM16Bytes(
-            pcmBytes,
-            sampleRate: Int(Self.targetSampleRate),
-            channelCount: Int(Self.targetChannelCount)
-        )
-        return AudioClip(
-            wavData: wavData,
-            durationSeconds: duration,
-            sampleRate: Int(Self.targetSampleRate),
-            channelCount: Int(Self.targetChannelCount),
-            source: .microphone
-        )
-    }
-
-    func cancelRecording() {
-        stopEngineIfRunning()
-        stateLock.withLock { state in
-            state.isRecording = false
-            state.pcmData.removeAll(keepingCapacity: false)
+        if let existing = engine {
+            existing.inputNode.removeTap(onBus: 0)
+            existing.stop()
+            engine = nil
         }
-    }
-
-    private func stopEngineIfRunning() {
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            self.engine = nil
-        }
+        converter = nil
+        inputFormat = nil
+        needsRebuildAfterStop = false
     }
 }
 
 enum RecorderError: LocalizedError {
+    case permissionDenied
     case noInputDevice
     case converterSetupFailed
 
     var errorDescription: String? {
         switch self {
+        case .permissionDenied:
+            "Microphone permission denied. Enable it in System Settings."
         case .noInputDevice:
             "No active microphone input device found."
         case .converterSetupFailed:

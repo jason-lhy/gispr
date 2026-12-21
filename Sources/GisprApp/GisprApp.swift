@@ -8,6 +8,7 @@ final class AppContainer {
     let permissions = PermissionsManager()
     let launchAtLogin = LaunchAtLoginManager()
     let localModels = LocalModelManager()
+    let recorder = MicrophoneAudioRecorder()
     let controller: DictationSessionController
     let meetingController: MeetingSessionController
     let hotkeyMonitor: GlobalHotkeyMonitor
@@ -16,7 +17,7 @@ final class AppContainer {
     init() {
         let localProvider = WhisperKitTranscriptionProvider(localModels: localModels)
         let controller = DictationSessionController(
-            recorder: MicrophoneAudioRecorder(),
+            recorder: recorder,
             provider: RoutingTranscriptionProvider(
                 gemini: GeminiTranscriptionProvider(),
                 local: localProvider
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         showMainWindow()
         container.keychain.preloadInBackground()
+        container.recorder.prewarmIfAuthorized()
 
         let settings = container.controller.settings
         if settings.engineMode != .geminiOnly {
