@@ -80,4 +80,42 @@ struct GeminiClientTests {
         let decoded = try GeminiClient.decodeCandidateText(from: Data(json.utf8))
         #expect(decoded == "### Summary\nFinal answer")
     }
+
+    @Test func streamGenerateContentParsesSSEChunksAndExcludesThoughts() async throws {
+        final class DeltaRecorder: @unchecked Sendable {
+            var chunks: [String] = []
+        }
+        let recorder = DeltaRecorder()
+        let client = GeminiClient(
+            transport: { _ in
+                Issue.record("Should use streamTransport instead of unary transport")
+                throw TranscriptionError.invalidResponse("Unexpected unary call")
+            },
+            streamTransport: { request in
+                #expect(request.url?.absoluteString.contains(":streamGenerateContent?alt=sse") == true)
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                let stream = AsyncThrowingStream<String, Error> { continuation in
+                    continuation.yield(#"data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking"}]}}]}"#)
+                    continuation.yield("")
+                    continuation.yield(#"data: {"candidates":[{"content":{"parts":[{"text":"Hello "}]}}]}"#)
+                    continuation.yield(#"data: {"candidates":[{"content":{"parts":[{"text":"world!"}]}}]}"#)
+                    continuation.yield("data: [DONE]")
+                    continuation.finish()
+                }
+                return (stream, response)
+            }
+        )
+
+        let full = try await client.streamGenerateContent(
+            modelID: "gemini-3.8-flash",
+            body: ["contents": []],
+            apiKey: "key",
+            timeout: 10
+        ) { delta in
+            recorder.chunks.append(delta)
+        }
+
+        #expect(recorder.chunks == ["Hello ", "world!"])
+        #expect(full == "Hello world!")
+    }
 }

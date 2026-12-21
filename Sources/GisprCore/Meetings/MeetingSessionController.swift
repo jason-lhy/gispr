@@ -23,6 +23,9 @@ public final class MeetingSessionController {
     public var selectedTemplate: MeetingSummaryTemplate = .general
     public private(set) var isAskingQuestion = false
     public private(set) var askErrorMessage: String?
+    public private(set) var pendingAskMeetingID: UUID?
+    public private(set) var pendingAskQuestion: String?
+    public private(set) var streamingAskAnswer: String = ""
 
     private let capture: MeetingAudioCaptureProtocol
     private let aiService: MeetingAIService
@@ -41,7 +44,7 @@ public final class MeetingSessionController {
         apiKeyReader: APIKeyReader,
         settingsProvider: @escaping @MainActor () -> AppSettings,
         store: MeetingStorage,
-        askModelID: String = "gemini-3.5-flash-lite"
+        askModelID: String = "gemini-3.8-flash"
     ) {
         self.capture = capture
         self.aiService = aiService
@@ -227,10 +230,10 @@ public final class MeetingSessionController {
         let trimmedQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuestion.isEmpty,
               !isAskingQuestion,
-              var record = meetings.first(where: { $0.id == meetingID }) else {
+              let initialRecord = meetings.first(where: { $0.id == meetingID }) else {
             return
         }
-        guard !record.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !initialRecord.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             askErrorMessage = "No transcript available to query yet."
             return
         }
@@ -243,17 +246,31 @@ public final class MeetingSessionController {
 
         isAskingQuestion = true
         askErrorMessage = nil
-        defer { isAskingQuestion = false }
+        pendingAskMeetingID = meetingID
+        pendingAskQuestion = trimmedQuestion
+        streamingAskAnswer = ""
+        defer {
+            isAskingQuestion = false
+            pendingAskMeetingID = nil
+            pendingAskQuestion = nil
+            streamingAskAnswer = ""
+        }
 
         do {
-            let answer = try await aiService.askMeeting(
-                title: record.title,
-                transcript: record.transcript,
+            let answer = try await aiService.askMeetingStreaming(
+                title: initialRecord.title,
+                transcript: initialRecord.transcript,
                 question: trimmedQuestion,
-                history: record.qaEntries,
+                history: initialRecord.qaEntries,
                 modelID: askModelID,
                 apiKey: apiKey
-            )
+            ) { [weak self] delta in
+                await MainActor.run {
+                    guard let self, self.pendingAskMeetingID == meetingID else { return }
+                    self.streamingAskAnswer.append(delta)
+                }
+            }
+            guard var record = meetings.first(where: { $0.id == meetingID }) else { return }
             record.qaEntries.append(
                 MeetingQAEntry(
                     question: trimmedQuestion,

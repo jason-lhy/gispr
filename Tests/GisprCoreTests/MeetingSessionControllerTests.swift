@@ -252,6 +252,52 @@ struct MeetingSessionControllerTests {
         #expect(record.summaryModelID == "gemini-4-neon")
         #expect(record.summaryMarkdown == "### Summary\nGenerated via Gemini.")
     }
+
+    @Test func askMeetingStreamsDeltasAndClearsPendingState() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-meet-stream-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let capture = FakeMeetingCapture(chunksToReturn: [
+            MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 20),
+        ])
+        let ai = FakeMeetingAI(
+            chunkTexts: ["Speaker 1: Launch next Tuesday."],
+            summary: "### Summary\nLaunch Tuesday."
+        )
+        ai.streamingChunks = ["Launch ", "next Tuesday."]
+
+        let controller = MeetingSessionController(
+            capture: capture,
+            aiService: ai,
+            apiKeyReader: TestKeyReader(key: "key-123"),
+            settingsProvider: { AppSettings() },
+            store: store
+        )
+
+        await controller.startMeeting(title: "Stream Test")
+        await controller.stopAndProcessMeeting()
+        let recordID = controller.meetings.first!.id
+
+        var observedPending: String?
+        var observedPartials: [String] = []
+        ai.onBeforeFinishStream = {
+            await MainActor.run {
+                observedPending = controller.pendingAskQuestion
+                observedPartials.append(controller.streamingAskAnswer)
+            }
+        }
+        await controller.askMeeting(meetingID: recordID, question: "When is launch?")
+
+        #expect(observedPending == "When is launch?")
+        #expect(observedPartials == ["Launch next Tuesday."])
+        #expect(controller.pendingAskMeetingID == nil)
+        #expect(controller.pendingAskQuestion == nil)
+        #expect(controller.streamingAskAnswer.isEmpty)
+        #expect(!controller.isAskingQuestion)
+        #expect(controller.meetings.first!.qaEntries.count == 1)
+        #expect(controller.meetings.first!.qaEntries[0].answer == "Launch next Tuesday.")
+    }
 }
 
 private final class FakeMeetingCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
@@ -287,6 +333,8 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     var lastTranscribeModelID: String?
     var lastSummaryModelID: String?
     var lastTemplate: MeetingSummaryTemplate?
+    var streamingChunks: [String]?
+    var onBeforeFinishStream: (@Sendable () async -> Void)?
     private var chunkCallIndex = 0
 
     init(chunkTexts: [String], summary: String) {
@@ -326,6 +374,31 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
         apiKey: String
     ) async throws -> String {
         "Answer for: \(question)"
+    }
+
+    func askMeetingStreaming(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        guard let streamingChunks else {
+            let answer = "Answer for: \(question)"
+            await onDelta(answer)
+            return answer
+        }
+        var accumulated = ""
+        for chunk in streamingChunks {
+            accumulated.append(chunk)
+            await onDelta(chunk)
+        }
+        if let onBeforeFinishStream {
+            await onBeforeFinishStream()
+        }
+        return accumulated
     }
 }
 

@@ -24,6 +24,41 @@ public protocol MeetingAIService: Sendable {
         modelID: String,
         apiKey: String
     ) async throws -> String
+
+    func askMeetingStreaming(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String
+}
+
+public extension MeetingAIService {
+    func askMeetingStreaming(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let answer = try await askMeeting(
+            title: title,
+            transcript: transcript,
+            question: question,
+            history: history,
+            modelID: modelID,
+            apiKey: apiKey
+        )
+        if !answer.isEmpty {
+            await onDelta(answer)
+        }
+        return answer
+    }
 }
 
 public struct GeminiMeetingService: MeetingAIService {
@@ -35,9 +70,14 @@ public struct GeminiMeetingService: MeetingAIService {
     private let inlineByteThreshold: Int
 
     public init(
-        transport: @escaping HTTPTransport = { request in
-            try await URLSession.shared.data(for: request)
-        },
+        inlineByteThreshold: Int = 4 * 1024 * 1024
+    ) {
+        self.client = GeminiClient()
+        self.inlineByteThreshold = inlineByteThreshold
+    }
+
+    public init(
+        transport: @escaping HTTPTransport,
         inlineByteThreshold: Int = 4 * 1024 * 1024
     ) {
         self.client = GeminiClient(transport: transport)
@@ -204,6 +244,63 @@ public struct GeminiMeetingService: MeetingAIService {
         apiKey: String
     ) async throws -> String {
         let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
+        let body = try buildAskBody(
+            title: title,
+            transcript: transcript,
+            question: question,
+            history: history
+        )
+
+        let text = try await client.generateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 60
+        )
+        let cleaned = TextPostProcessor.clean(text)
+        guard !cleaned.isEmpty else {
+            throw TranscriptionError.emptyTranscript
+        }
+        return cleaned
+    }
+
+    public func askMeetingStreaming(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
+        let body = try buildAskBody(
+            title: title,
+            transcript: transcript,
+            question: question,
+            history: history
+        )
+
+        let text = try await client.streamGenerateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 90,
+            onDelta: onDelta
+        )
+        let cleaned = TextPostProcessor.clean(text)
+        guard !cleaned.isEmpty else {
+            throw TranscriptionError.emptyTranscript
+        }
+        return cleaned
+    }
+
+    private func buildAskBody(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry]
+    ) throws -> [String: Any] {
         let cleanTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTranscript.isEmpty else {
             throw TranscriptionError.emptyTranscript
@@ -217,6 +314,8 @@ public struct GeminiMeetingService: MeetingAIService {
         You answer questions strictly grounded in the provided meeting transcript.
         Match the language of the user's question (Chinese, English, or bilingual).
         If the transcript does not contain the answer, say so clearly without inventing facts.
+        Use clean Markdown formatting (headings, bullets, numbered lists, and bold text where helpful).
+        When the user asks for copyable output (such as a Slack update, email draft, or Markdown snippet), place that draft inside a fenced code block (```).
         Keep answers concise and well-structured.
         """
 
@@ -240,7 +339,7 @@ public struct GeminiMeetingService: MeetingAIService {
         promptParts.append("")
         promptParts.append("Question: \(cleanQuestion)")
 
-        let body: [String: Any] = [
+        return [
             "systemInstruction": [
                 "parts": [["text": systemPrompt]],
             ],
@@ -255,18 +354,6 @@ public struct GeminiMeetingService: MeetingAIService {
                 "temperature": 0.1,
             ],
         ]
-
-        let text = try await client.generateContent(
-            modelID: modelID,
-            body: body,
-            apiKey: trimmedKey,
-            timeout: 60
-        )
-        let cleaned = TextPostProcessor.clean(text)
-        guard !cleaned.isEmpty else {
-            throw TranscriptionError.emptyTranscript
-        }
-        return cleaned
     }
 
     private func uploadAudioResumable(
