@@ -1,22 +1,28 @@
+import AppKit
 import SwiftUI
 
 struct MeetingMarkdownView: View {
     let markdown: String
     let theme: GisprTheme
-    let onToggleTask: (Int) -> Void
+    var onToggleTask: ((Int) -> Void)? = nil
+    var maxWidth: CGFloat? = 660
 
     private enum Block: Identifiable {
         case heading(id: Int, text: String)
         case paragraph(id: Int, text: String)
-        case bullet(id: Int, text: String)
+        case bullet(id: Int, indentLevel: Int, text: String)
+        case numbered(id: Int, indentLevel: Int, marker: String, text: String)
         case task(id: Int, taskIndex: Int, text: String, checked: Bool)
+        case codeBlock(id: Int, language: String, code: String)
 
         var id: Int {
             switch self {
             case .heading(let id, _),
                  .paragraph(let id, _),
-                 .bullet(let id, _),
-                 .task(let id, _, _, _):
+                 .bullet(let id, _, _),
+                 .numbered(let id, _, _, _),
+                 .task(let id, _, _, _),
+                 .codeBlock(let id, _, _):
                 return id
             }
         }
@@ -24,7 +30,7 @@ struct MeetingMarkdownView: View {
 
     var body: some View {
         let blocks = parseBlocks(markdown)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             ForEach(blocks) { block in
                 switch block {
                 case .heading(_, let text):
@@ -41,11 +47,11 @@ struct MeetingMarkdownView: View {
                         .foregroundStyle(theme.textPrimary)
                         .textSelection(.enabled)
 
-                case .bullet(_, let text):
+                case .bullet(_, let indentLevel, let text):
                     HStack(alignment: .top, spacing: 9) {
                         Circle()
-                            .fill(theme.textTertiary)
-                            .frame(width: 4.5, height: 4.5)
+                            .fill(indentLevel == 0 ? theme.textTertiary : theme.border)
+                            .frame(width: indentLevel == 0 ? 4.5 : 4, height: indentLevel == 0 ? 4.5 : 4)
                             .padding(.top, 7)
                         inlineMarkdownText(text)
                             .font(.system(size: 13))
@@ -53,43 +59,71 @@ struct MeetingMarkdownView: View {
                             .foregroundStyle(theme.textPrimary)
                             .textSelection(.enabled)
                     }
+                    .padding(.leading, CGFloat(indentLevel) * 16)
+
+                case .numbered(_, let indentLevel, let marker, let text):
+                    HStack(alignment: .top, spacing: 7) {
+                        Text(marker)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.textSecondary)
+                            .frame(minWidth: 16, alignment: .trailing)
+                        inlineMarkdownText(text)
+                            .font(.system(size: 13))
+                            .lineSpacing(3.5)
+                            .foregroundStyle(theme.textPrimary)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.leading, CGFloat(indentLevel) * 16)
 
                 case .task(_, let taskIndex, let text, let checked):
-                    Button {
-                        onToggleTask(taskIndex)
-                    } label: {
-                        HStack(alignment: .top, spacing: 9) {
-                            Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                .font(.system(size: 14))
-                                .foregroundStyle(checked ? theme.localBadgeText : theme.textTertiary)
-                                .padding(.top, 1)
-
-                            inlineMarkdownText(text)
-                                .font(.system(size: 13))
-                                .lineSpacing(3)
-                                .strikethrough(checked)
-                                .foregroundStyle(checked ? theme.textTertiary : theme.textPrimary)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    if let onToggleTask {
+                        Button {
+                            onToggleTask(taskIndex)
+                        } label: {
+                            taskRowContent(text: text, checked: checked)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .strokeBorder(theme.borderSubtle, lineWidth: 1)
-                        )
+                        .buttonStyle(.plain)
+                    } else {
+                        taskRowContent(text: text, checked: checked)
                     }
-                    .buttonStyle(.plain)
+
+                case .codeBlock(_, let language, let code):
+                    CodeBlockCard(language: language, code: code, theme: theme)
                 }
             }
         }
-        .frame(maxWidth: 660, alignment: .leading)
+        .frame(maxWidth: maxWidth ?? .infinity, alignment: .leading)
+    }
+
+    private func taskRowContent(text: String, checked: Bool) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                .font(.system(size: 14))
+                .foregroundStyle(checked ? theme.localBadgeText : theme.textTertiary)
+                .padding(.top, 1)
+
+            inlineMarkdownText(text)
+                .font(.system(size: 13))
+                .lineSpacing(3)
+                .strikethrough(checked)
+                .foregroundStyle(checked ? theme.textTertiary : theme.textPrimary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(theme.borderSubtle, lineWidth: 1)
+        )
     }
 
     private func inlineMarkdownText(_ raw: String) -> Text {
+        let normalized = Self.normalizeInlineBoldWhitespace(raw)
         if let attributed = try? AttributedString(
-            markdown: raw,
+            markdown: normalized,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) {
             return Text(attributed)
@@ -97,14 +131,89 @@ struct MeetingMarkdownView: View {
         return Text(raw)
     }
 
+    /// Fixes Gemini outputs like `**标题： **` where trailing/leading spaces or CJK punctuation break CommonMark bold parsing.
+    static func normalizeInlineBoldWhitespace(_ input: String) -> String {
+        guard input.contains("**") else { return input }
+        let segments = input.components(separatedBy: "`")
+        var output: [String] = []
+        output.reserveCapacity(segments.count)
+
+        for (index, segment) in segments.enumerated() {
+            if index % 2 == 1 {
+                output.append(segment)
+                continue
+            }
+            var result = segment
+            if let regex = try? NSRegularExpression(pattern: #"\*\*([^\*\n]+?)\*\*"#) {
+                let nsRange = NSRange(result.startIndex..<result.endIndex, in: result)
+                let matches = regex.matches(in: result, range: nsRange).reversed()
+                for match in matches {
+                    guard match.numberOfRanges == 2,
+                          let fullRange = Range(match.range(at: 0), in: result),
+                          let innerRange = Range(match.range(at: 1), in: result) else {
+                        continue
+                    }
+                    let innerTrimmed = result[innerRange].trimmingCharacters(in: .whitespaces)
+                    if !innerTrimmed.isEmpty {
+                        let hadTrailingSpace = result[innerRange].last?.isWhitespace == true
+                        let suffix = hadTrailingSpace ? " " : ""
+                        result.replaceSubrange(fullRange, with: "**\(innerTrimmed)**\(suffix)")
+                    }
+                }
+            }
+            output.append(result)
+        }
+
+        return output.joined(separator: "`")
+    }
+
     private func parseBlocks(_ source: String) -> [Block] {
         var result: [Block] = []
         var taskIndex = 0
         var nextID = 0
+        var inCodeBlock = false
+        var codeLanguage = ""
+        var codeLines: [String] = []
+
+        func flushCodeBlock() {
+            result.append(
+                .codeBlock(
+                    id: nextID,
+                    language: codeLanguage,
+                    code: codeLines.joined(separator: "\n")
+                )
+            )
+            nextID += 1
+            inCodeBlock = false
+            codeLanguage = ""
+            codeLines.removeAll()
+        }
 
         for rawLine in source.components(separatedBy: "\n") {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                if inCodeBlock {
+                    flushCodeBlock()
+                } else {
+                    inCodeBlock = true
+                    codeLanguage = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    codeLines.removeAll()
+                }
+                continue
+            }
+
+            if inCodeBlock {
+                codeLines.append(rawLine)
+                continue
+            }
+
             guard !trimmed.isEmpty else { continue }
+
+            let leadingSpaces = rawLine.prefix { $0 == " " || $0 == "\t" }.reduce(0) { sum, ch in
+                sum + (ch == "\t" ? 2 : 1)
+            }
+            let indentLevel = min(2, leadingSpaces / 2)
 
             if trimmed.hasPrefix("### ") {
                 result.append(.heading(id: nextID, text: String(trimmed.dropFirst(4))))
@@ -120,14 +229,93 @@ struct MeetingMarkdownView: View {
                 result.append(.task(id: nextID, taskIndex: taskIndex, text: String(trimmed.dropFirst(6)), checked: true))
                 taskIndex += 1
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                result.append(.bullet(id: nextID, text: String(trimmed.dropFirst(2))))
+                result.append(.bullet(id: nextID, indentLevel: indentLevel, text: String(trimmed.dropFirst(2))))
+            } else if let numbered = Self.parseNumberedListItem(trimmed) {
+                result.append(.numbered(id: nextID, indentLevel: indentLevel, marker: numbered.marker, text: numbered.text))
             } else {
                 result.append(.paragraph(id: nextID, text: trimmed))
             }
             nextID += 1
         }
 
+        if inCodeBlock {
+            flushCodeBlock()
+        }
+
         return result
+    }
+
+    private static func parseNumberedListItem(_ line: String) -> (marker: String, text: String)? {
+        var digitsEnd = line.startIndex
+        while digitsEnd < line.endIndex, line[digitsEnd].isNumber {
+            digitsEnd = line.index(after: digitsEnd)
+        }
+        guard digitsEnd > line.startIndex, digitsEnd < line.endIndex else { return nil }
+        let afterDigits = line[digitsEnd...]
+        guard afterDigits.hasPrefix(". ") else { return nil }
+        let marker = String(line[...digitsEnd])
+        let text = String(afterDigits.dropFirst(2))
+        return (marker, text)
+    }
+}
+
+private struct CodeBlockCard: View {
+    let language: String
+    let code: String
+    let theme: GisprTheme
+
+    @State private var didCopy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? "Snippet" : language)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(theme.textTertiary)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    didCopy = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(1400))
+                        didCopy = false
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10))
+                        Text(didCopy ? "Copied" : "Copy")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(didCopy ? theme.localBadgeText : theme.textSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(theme.surfaceSubtle)
+
+            Rectangle()
+                .fill(theme.borderSubtle)
+                .frame(height: 1)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(size: 12, design: .monospaced))
+                    .lineSpacing(3.5)
+                    .foregroundStyle(theme.textPrimary)
+                    .textSelection(.enabled)
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(theme.border, lineWidth: 1)
+        )
     }
 }
 

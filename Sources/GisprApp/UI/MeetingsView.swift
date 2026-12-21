@@ -745,70 +745,125 @@ struct MeetingsView: View {
     }
 
     private func askPane(for meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ScrollView {
-                if meeting.qaEntries.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("Ask anything about \"\(meeting.title)\"")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(theme.textPrimary)
-                        Text("Answers are grounded strictly in this meeting's transcript.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 48)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(meeting.qaEntries) { entry in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Spacer()
-                                    Text(entry.question)
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(theme.textPrimary)
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 7)
-                                        .background(theme.selection, in: RoundedRectangle(cornerRadius: 9))
-                                }
+        let bottomAnchorID = "ask-chat-bottom"
+        let hasPendingTurn = meetingController.pendingAskMeetingID == meeting.id && meetingController.pendingAskQuestion != nil
 
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(entry.answer)
-                                        .font(.system(size: 13))
-                                        .lineSpacing(3.5)
-                                        .foregroundStyle(theme.textPrimary)
-                                        .textSelection(.enabled)
-
-                                    HStack {
-                                        Text(entry.createdAt, style: .time)
-                                            .font(.system(size: 10.5))
-                                            .monospacedDigit()
-                                            .foregroundStyle(theme.textTertiary)
-                                        Spacer()
-                                        Button(copiedQAID == entry.id ? "Copied" : "Copy") {
-                                            NSPasteboard.general.clearContents()
-                                            NSPasteboard.general.setString(entry.answer, forType: .string)
-                                            copiedQAID = entry.id
-                                            Task { @MainActor in
-                                                try? await Task.sleep(for: .milliseconds(1400))
-                                                if copiedQAID == entry.id { copiedQAID = nil }
-                                            }
-                                        }
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(copiedQAID == entry.id ? theme.localBadgeText : theme.textSecondary)
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(11)
-                                .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9)
-                                        .strokeBorder(theme.border, lineWidth: 1)
-                                )
-                            }
+        return VStack(alignment: .leading, spacing: 10) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if meeting.qaEntries.isEmpty && !hasPendingTurn {
+                        VStack(spacing: 6) {
+                            Text("Ask anything about \"\(meeting.title)\"")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(theme.textPrimary)
+                            Text("Answers are grounded strictly in this meeting's transcript.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.textSecondary)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
+                    } else {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(meeting.qaEntries) { entry in
+                                VStack(alignment: .leading, spacing: 7) {
+                                    askUserBubble(entry.question)
+
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        MeetingMarkdownView(
+                                            markdown: entry.answer,
+                                            theme: theme,
+                                            maxWidth: nil
+                                        )
+
+                                        HStack(spacing: 8) {
+                                            Text(entry.createdAt, style: .time)
+                                                .font(.system(size: 10.5))
+                                                .monospacedDigit()
+                                                .foregroundStyle(theme.textTertiary)
+                                            if !entry.modelID.isEmpty {
+                                                Text(MeetingSummaryModelPreset.displayShortLabel(for: entry.modelID))
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(theme.textTertiary)
+                                            }
+                                            Spacer()
+                                            Button(copiedQAID == entry.id ? "Copied" : "Copy") {
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.setString(entry.answer, forType: .string)
+                                                copiedQAID = entry.id
+                                                Task { @MainActor in
+                                                    try? await Task.sleep(for: .milliseconds(1400))
+                                                    if copiedQAID == entry.id { copiedQAID = nil }
+                                                }
+                                            }
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(copiedQAID == entry.id ? theme.localBadgeText : theme.textSecondary)
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(12)
+                                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9)
+                                            .strokeBorder(theme.border, lineWidth: 1)
+                                    )
+                                }
+                            }
+
+                            if hasPendingTurn, let pendingQuestion = meetingController.pendingAskQuestion {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    askUserBubble(pendingQuestion)
+
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        if meetingController.streamingAskAnswer.isEmpty {
+                                            HStack(spacing: 8) {
+                                                ProgressView()
+                                                    .controlSize(.small)
+                                                Text("Thinking...")
+                                                    .font(.system(size: 12.5))
+                                                    .foregroundStyle(theme.textSecondary)
+                                            }
+                                        } else {
+                                            MeetingMarkdownView(
+                                                markdown: meetingController.streamingAskAnswer,
+                                                theme: theme,
+                                                maxWidth: nil
+                                            )
+                                            Text("Streaming...")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(theme.textTertiary)
+                                        }
+                                    }
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9)
+                                            .strokeBorder(theme.border, lineWidth: 1)
+                                    )
+                                }
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id(bottomAnchorID)
+                        }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 2)
+                }
+                .onAppear {
+                    scrollAskToBottom(proxy, id: bottomAnchorID, animated: false)
+                }
+                .onChange(of: meeting.id) { _, _ in
+                    scrollAskToBottom(proxy, id: bottomAnchorID, animated: false)
+                }
+                .onChange(of: meeting.qaEntries.count) { _, _ in
+                    scrollAskToBottom(proxy, id: bottomAnchorID, animated: true)
+                }
+                .onChange(of: meetingController.pendingAskQuestion) { _, _ in
+                    scrollAskToBottom(proxy, id: bottomAnchorID, animated: true)
+                }
+                .onChange(of: meetingController.streamingAskAnswer.count) { _, _ in
+                    scrollAskToBottom(proxy, id: bottomAnchorID, animated: false)
                 }
             }
 
@@ -882,6 +937,31 @@ struct MeetingsView: View {
                     meetingController.isAskingQuestion
                     || askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 )
+            }
+        }
+    }
+
+    private func askUserBubble(_ text: String) -> some View {
+        HStack {
+            Spacer(minLength: 48)
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.textPrimary)
+                .textSelection(.enabled)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(theme.selection, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private func scrollAskToBottom(_ proxy: ScrollViewProxy, id: String, animated: Bool) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo(id, anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo(id, anchor: .bottom)
             }
         }
     }
