@@ -54,6 +54,21 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
 </plist>
 EOF
 
-echo "Signing $APP_BUNDLE (ad-hoc)..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+SIGN_IDENTITY="${GISPR_CODESIGN_IDENTITY:-}"
+SIGN_LABEL="$SIGN_IDENTITY"
+
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  MATCH_LINE="$(echo "$IDENTITIES" | grep -E '"(Apple Development|Developer ID Application):' | head -n 1 || true)"
+  if [[ -n "$MATCH_LINE" ]]; then
+    SIGN_IDENTITY="$(echo "$MATCH_LINE" | awk '{print $2}')"
+    SIGN_LABEL="$(echo "$MATCH_LINE" | sed -n 's/.*"\(.*\)".*/\1/p')"
+  else
+    SIGN_IDENTITY="-"
+    SIGN_LABEL="ad-hoc (-)"
+  fi
+fi
+
+echo "Signing $APP_BUNDLE with $SIGN_LABEL..."
+codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 echo "Built $APP_BUNDLE"

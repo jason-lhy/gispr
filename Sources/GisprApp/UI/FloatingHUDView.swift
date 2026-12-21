@@ -49,6 +49,17 @@ struct FloatingHUDView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    if controller.lastFailedDictation != nil {
+                        Button("Retry") {
+                            controller.retryLastFailedDictation()
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.white.opacity(0.2), in: Capsule())
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }

@@ -19,6 +19,8 @@ plutil -lint "$APP_BUNDLE/Contents/Info.plist"
 
 echo "==> Verifying code signature"
 codesign --verify --verbose=2 "$APP_BUNDLE"
+echo "==> Designated Requirement"
+codesign -dr - "$APP_BUNDLE"
 
 echo "==> Running launch smoke test"
 STDERR_LOG="$(mktemp -t gispr-smoke.XXXXXX)"

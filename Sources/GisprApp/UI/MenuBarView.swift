@@ -12,8 +12,38 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
 
-            if keychain.activeSource() == .none || !permissions.microphoneAuthorized || !permissions.accessibilityTrusted {
+            if keychain.source == .none || !permissions.microphoneAuthorized || !permissions.accessibilityTrusted {
                 warningsSection
+            }
+
+            if let failed = controller.lastFailedDictation, !isBusyProcessing {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                    Text(String(format: "Last dictation failed (%.1fs)", failed.clip.durationSeconds))
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Retry") {
+                        controller.retryLastFailedDictation()
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    Button {
+                        controller.dismissFailedDictation()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss retained recording")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
             }
 
             Button {
@@ -79,7 +109,7 @@ struct MenuBarView: View {
 
     private var warningsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if keychain.activeSource() == .none {
+            if keychain.source == .none {
                 warningRow(text: "Gemini API key not configured", actionTitle: "Add") {
                     openSettingsWindow()
                 }

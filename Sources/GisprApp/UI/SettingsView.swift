@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     let controller: DictationSessionController
     let permissions: PermissionsManager
+    let launchAtLogin: LaunchAtLoginManager
     let keychain: KeychainStore
     let onHotkeyChanged: (HotkeyBinding) -> Void
 
@@ -33,10 +34,18 @@ struct SettingsView: View {
         .padding(16)
         .frame(width: 540, height: 480)
         .onAppear {
-            apiKeyDraft = keychain.readFromKeychain() ?? ""
+            if apiKeyDraft.isEmpty {
+                apiKeyDraft = keychain.cachedKeychainKey ?? ""
+            }
             vocabularyText = controller.settings.customVocabulary.joined(separator: "\n")
             customModelDraft = controller.settings.customModelID
             permissions.refresh()
+            launchAtLogin.refresh()
+        }
+        .onChange(of: keychain.cachedKeychainKey) { _, newValue in
+            if apiKeyDraft.isEmpty, let newValue {
+                apiKeyDraft = newValue
+            }
         }
     }
 
@@ -118,6 +127,20 @@ struct SettingsView: View {
                 Toggle("Restore original clipboard after auto-paste", isOn: restoreClipboardBinding)
             }
 
+            Section("Startup") {
+                Toggle("Launch Gispr at login", isOn: launchAtLoginBinding)
+                if let message = launchAtLogin.statusMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if launchAtLogin.requiresApproval {
+                    Button("Open Login Items") {
+                        launchAtLogin.openLoginItemsSettings()
+                    }
+                }
+            }
+
             Section("Custom vocabulary (one term per line)") {
                 TextEditor(text: $vocabularyText)
                     .font(.system(size: 12, design: .monospaced))
@@ -186,6 +209,33 @@ struct SettingsView: View {
                     controller.clearHistory()
                 }
                 .disabled(controller.history.isEmpty)
+            }
+
+            if let failed = controller.lastFailedDictation {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: "Unsent recording (%.1fs)", failed.clip.durationSeconds))
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(failed.errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    Button("Retry") {
+                        controller.retryLastFailedDictation()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    Button("Dismiss") {
+                        controller.dismissFailedDictation()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
 
             if controller.history.isEmpty {
@@ -279,8 +329,18 @@ struct SettingsView: View {
         )
     }
 
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { launchAtLogin.isEnabled },
+            set: { newValue in
+                launchAtLogin.setEnabled(newValue)
+            }
+        )
+    }
+
     private var apiKeySourceLabel: String {
-        switch keychain.activeSource() {
+        switch keychain.source {
+        case .loading: "Checking Keychain..."
         case .keychain: "Loaded from Keychain"
         case .environment: "Loaded from GEMINI_API_KEY env"
         case .none: "Not set"

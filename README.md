@@ -11,6 +11,8 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Non-activating floating HUD pill with live microphone level bars and elapsed time.
 - Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
 - Local JSON history for recent dictations in `~/Library/Application Support/Gispr/`.
+- Retains the last failed recording in memory so transient errors can be retried in one click from the HUD, menu bar, or History tab.
+- Optional Launch at Login toggle powered by `SMAppService.mainApp`.
 - Opens the main window on launch and reopen, and stays running in the background with hotkeys active when the window is closed.
 
 ## Build and run
@@ -21,6 +23,8 @@ Requirements are macOS 14 or newer and Swift 6 (no external SwiftPM dependencies
 ./scripts/build-app.sh release
 open dist/Gispr.app
 ```
+
+`build-app.sh` automatically signs with your first valid `Apple Development` or `Developer ID Application` certificate (override via `GISPR_CODESIGN_IDENTITY`) so macOS permissions remain stable across rebuilds. It falls back to ad-hoc signing when no certificate is installed.
 
 To run unit tests, build, verify signing, and run a 2-second launch smoke test:
 

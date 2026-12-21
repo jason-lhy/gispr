@@ -6,6 +6,7 @@ import SwiftUI
 final class AppContainer {
     let keychain = KeychainStore()
     let permissions = PermissionsManager()
+    let launchAtLogin = LaunchAtLoginManager()
     let controller: DictationSessionController
     let hotkeyMonitor: GlobalHotkeyMonitor
     let hudController: FloatingHUDController
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         showMainWindow()
+        container.keychain.preloadInBackground()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -64,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settingsView = SettingsView(
             controller: container.controller,
             permissions: container.permissions,
+            launchAtLogin: container.launchAtLogin,
             keychain: container.keychain,
             onHotkeyChanged: { [weak self] newBinding in
                 self?.container.hotkeyMonitor.updateBinding(newBinding)
