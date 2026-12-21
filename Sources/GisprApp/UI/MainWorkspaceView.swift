@@ -33,10 +33,21 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
 
 struct MainWorkspaceView: View {
     let container: AppContainer
+    let initialMeetingDetailTab: MeetingsView.DetailTab
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var selection: WorkspaceDestination = .dictation
+    @State private var selection: WorkspaceDestination
     @State private var hoveredDestination: WorkspaceDestination?
+
+    init(
+        container: AppContainer,
+        initialDestination: WorkspaceDestination = .dictation,
+        initialMeetingDetailTab: MeetingsView.DetailTab = .summary
+    ) {
+        self.container = container
+        self.initialMeetingDetailTab = initialMeetingDetailTab
+        self._selection = State(initialValue: initialDestination)
+    }
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
     private var controller: DictationSessionController { container.controller }
@@ -193,7 +204,7 @@ struct MainWorkspaceView: View {
         case .dictation:
             DictationHomeView(controller: controller)
         case .meetings:
-            MeetingsView(container: container)
+            MeetingsView(container: container, initialDetailTab: initialMeetingDetailTab)
         case .vocabulary:
             VocabularyView(controller: controller)
         case .snippets:

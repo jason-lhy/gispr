@@ -5,22 +5,29 @@ import UniformTypeIdentifiers
 
 struct MeetingsView: View {
     let container: AppContainer
+    let initialDetailTab: DetailTab
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var titleDraft = ""
     @State private var searchText = ""
     @State private var selectedMeetingID: UUID?
-    @State private var detailTab: DetailTab = .summary
+    @State private var detailTab: DetailTab
     @State private var isEditingTitle = false
     @State private var titleEditDraft = ""
     @State private var askQuestionDraft = ""
     @State private var didCopy = false
     @State private var copiedQAID: UUID?
 
-    private enum DetailTab: String, CaseIterable {
+    enum DetailTab: String, CaseIterable {
         case summary = "Summary"
         case transcript = "Transcript"
         case ask = "Ask"
+    }
+
+    init(container: AppContainer, initialDetailTab: DetailTab = .summary) {
+        self.container = container
+        self.initialDetailTab = initialDetailTab
+        self._detailTab = State(initialValue: initialDetailTab)
     }
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }

@@ -133,4 +133,12 @@ struct StoresTests {
         try store.save(settings)
         #expect(store.load().hotkeys == [.keyCombo(keyCode: 49, modifiers: [.control, .shift])])
     }
+
+    @Test func dataDirectoryUsesEnvironmentOverrideWhenNonEmpty() {
+        let custom = JSONFileStore<AppSettings>.directory(fromEnvironment: ["GISPR_DATA_DIR": "/tmp/gispr-custom-data"])
+        #expect(custom.path == "/tmp/gispr-custom-data")
+
+        let fallback = JSONFileStore<AppSettings>.directory(fromEnvironment: ["GISPR_DATA_DIR": "   "])
+        #expect(fallback.lastPathComponent == "Gispr")
+    }
 }

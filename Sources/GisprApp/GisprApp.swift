@@ -99,10 +99,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: NSWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let snapshotPath = Self.parseSnapshotPath(from: CommandLine.arguments)
         NSApp.setActivationPolicy(.regular)
         showMainWindow()
         container.keychain.preloadInBackground()
         container.recorder.setPreferredDeviceUID(container.controller.settings.preferredMicrophoneUID)
+
+        if let snapshotPath {
+            Task { @MainActor [weak self] in
+                if let window = self?.mainWindowController?.window {
+                    window.setContentSize(Self.parseWindowSize(from: ProcessInfo.processInfo.environment))
+                    window.center()
+                }
+                try? await Task.sleep(for: .milliseconds(1000))
+                self?.writeWindowSnapshot(to: snapshotPath)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+
         container.recorder.prewarmIfAuthorized()
 
         let settings = container.controller.settings
@@ -114,6 +129,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    private func writeWindowSnapshot(to path: String) {
+        guard let window = mainWindowController?.window,
+              let targetView = window.contentView?.superview ?? window.contentView else {
+            return
+        }
+        targetView.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let bounds = targetView.bounds
+        guard let rep = targetView.bitmapImageRepForCachingDisplay(in: bounds) else {
+            return
+        }
+        targetView.cacheDisplay(in: bounds, to: rep)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            return
+        }
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? pngData.write(to: url, options: .atomic)
+    }
+
+    private static func parseSnapshotPath(from arguments: [String]) -> String? {
+        guard let flagIndex = arguments.firstIndex(of: "--snapshot"),
+              flagIndex + 1 < arguments.count else {
+            return nil
+        }
+        let raw = arguments[flagIndex + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -140,7 +187,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return mainWindowController
         }
 
-        let workspaceView = MainWorkspaceView(container: container)
+        let (initialDestination, initialMeetingDetailTab) = Self.parseLaunchDestination(from: CommandLine.arguments)
+        let workspaceView = MainWorkspaceView(
+            container: container,
+            initialDestination: initialDestination,
+            initialMeetingDetailTab: initialMeetingDetailTab
+        )
         let hostingController = NSHostingController(rootView: workspaceView)
         hostingController.sizingOptions = []
         let window = NSWindow(contentViewController: hostingController)
@@ -150,12 +202,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 760, height: 520)
-        window.setContentSize(NSSize(width: 880, height: 580))
+        window.setContentSize(Self.parseWindowSize(from: ProcessInfo.processInfo.environment))
         window.center()
 
         let controller = NSWindowController(window: window)
         mainWindowController = controller
         return controller
+    }
+
+    private static func parseLaunchDestination(
+        from arguments: [String]
+    ) -> (WorkspaceDestination, MeetingsView.DetailTab) {
+        guard let flagIndex = arguments.firstIndex(of: "--tab"),
+              flagIndex + 1 < arguments.count else {
+            return (.dictation, .summary)
+        }
+        return switch arguments[flagIndex + 1].lowercased() {
+        case "dictation": (.dictation, .summary)
+        case "meetings": (.meetings, .summary)
+        case "meetings-ask": (.meetings, .ask)
+        case "vocabulary": (.vocabulary, .summary)
+        case "snippets": (.snippets, .summary)
+        case "settings": (.settings, .summary)
+        default: (.dictation, .summary)
+        }
+    }
+
+    private static func parseWindowSize(from environment: [String: String]) -> NSSize {
+        let defaultSize = NSSize(width: 880, height: 580)
+        guard let raw = environment["GISPR_WINDOW_SIZE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return defaultSize
+        }
+        let parts = raw.lowercased().split(separator: "x")
+        guard parts.count == 2,
+              let width = Double(parts[0]),
+              let height = Double(parts[1]),
+              width >= 760, height >= 520 else {
+            return defaultSize
+        }
+        return NSSize(width: width, height: height)
     }
 }
 

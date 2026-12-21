@@ -8,6 +8,14 @@ public struct JSONFileStore<Value: Codable & Sendable>: Sendable {
     }
 
     public static func defaultDirectory() -> URL {
+        directory(fromEnvironment: ProcessInfo.processInfo.environment)
+    }
+
+    public static func directory(fromEnvironment environment: [String: String]) -> URL {
+        if let raw = environment["GISPR_DATA_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return URL(fileURLWithPath: raw, isDirectory: true)
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport.appendingPathComponent("Gispr", isDirectory: true)
     }
