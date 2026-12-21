@@ -27,6 +27,7 @@ public final class DictationSessionController {
     public private(set) var audioLevel: Float = 0
     public private(set) var settings: AppSettings
     public private(set) var history: [HistoryEntry]
+    public private(set) var lastFailedDictation: FailedDictation?
 
     private let recorder: AudioRecorderProtocol
     private let provider: TranscriptionProvider
@@ -50,7 +51,7 @@ public final class DictationSessionController {
         settingsStore: SettingsStorage,
         historyStore: HistoryStorage,
         resetCompletedDelay: Duration = .milliseconds(1600),
-        resetFailedDelay: Duration = .milliseconds(3500),
+        resetFailedDelay: Duration = .milliseconds(5000),
         minimumAudioDuration: TimeInterval = 0.2
     ) {
         self.recorder = recorder
@@ -120,6 +121,23 @@ public final class DictationSessionController {
         try? historyStore.clear()
     }
 
+    public func retryLastFailedDictation() {
+        guard let failed = lastFailedDictation else { return }
+        switch state {
+        case .recording, .transcribing, .injecting:
+            return
+        case .idle, .completed, .failed:
+            break
+        }
+        resetTask?.cancel()
+        resetTask = nil
+        transcribeClip(failed.clip)
+    }
+
+    public func dismissFailedDictation() {
+        lastFailedDictation = nil
+    }
+
     public func testConnection() async throws {
         guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranscriptionError.missingAPIKey
@@ -185,8 +203,14 @@ public final class DictationSessionController {
             return
         }
 
+        transcribeClip(clip)
+    }
+
+    private func transcribeClip(_ clip: AudioClip) {
         guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            showFailure(TranscriptionError.missingAPIKey.localizedDescription)
+            let message = TranscriptionError.missingAPIKey.localizedDescription
+            lastFailedDictation = FailedDictation(clip: clip, errorMessage: message)
+            showFailure(message)
             return
         }
 
@@ -206,6 +230,7 @@ public final class DictationSessionController {
                 let result = try await self.provider.transcribe(request, apiKey: apiKey)
                 guard !Task.isCancelled else { return }
 
+                self.lastFailedDictation = nil
                 self.state = .injecting(text: result.text)
                 let outcome = await self.injector.inject(
                     text: result.text,
@@ -239,8 +264,13 @@ public final class DictationSessionController {
                 self.scheduleReset(after: self.resetCompletedDelay)
             } catch is CancellationError {
                 self.state = .idle
+            } catch TranscriptionError.emptyTranscript {
+                self.lastFailedDictation = nil
+                self.showFailure(TranscriptionError.emptyTranscript.localizedDescription)
             } catch {
-                self.showFailure(error.localizedDescription)
+                let message = error.localizedDescription
+                self.lastFailedDictation = FailedDictation(clip: clip, errorMessage: message)
+                self.showFailure(message)
             }
         }
     }

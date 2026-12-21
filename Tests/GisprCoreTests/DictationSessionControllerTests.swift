@@ -106,6 +106,96 @@ struct DictationSessionControllerTests {
         await controller.waitForPendingWork()
 
         #expect(controller.state == .failed(message: TranscriptionError.rateLimited("Slow down").localizedDescription))
+        #expect(controller.lastFailedDictation?.clip == clip)
+    }
+
+    @Test func providerFailureRetainsAudioAndRetrySucceeds() async {
+        let clip = AudioClip(wavData: Data(repeating: 7, count: 120), durationSeconds: 1.5)
+        let provider = FakeProvider(result: .failure(.networkError("Offline")))
+        let injector = FakeInjector(outcome: .pasted)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: provider,
+            injector: injector,
+            apiKey: "key-123"
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(controller.lastFailedDictation?.clip == clip)
+
+        provider.result = .success(TranscriptionResult(text: "Recovered note", modelID: "gemini-transcribe-1", latencySeconds: 0.5))
+        controller.retryLastFailedDictation()
+        await controller.waitForPendingWork()
+
+        #expect(controller.lastFailedDictation == nil)
+        #expect(injector.injectedTexts == ["Recovered note"])
+        #expect(controller.history.count == 1)
+        #expect(controller.state == .completed(text: "Recovered note", copiedOnly: false, latencySeconds: 0.5))
+    }
+
+    @Test func emptyTranscriptDoesNotRetainRetryableAudio() async {
+        let clip = AudioClip(wavData: Data(repeating: 2, count: 100), durationSeconds: 1.0)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .failure(.emptyTranscript)),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123"
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(controller.lastFailedDictation == nil)
+        #expect(controller.state == .failed(message: TranscriptionError.emptyTranscript.localizedDescription))
+    }
+
+    @Test func dismissFailedDictationClearsRetainedAudio() async {
+        let clip = AudioClip(wavData: Data(repeating: 3, count: 100), durationSeconds: 1.0)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .failure(.networkError("Timeout"))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123"
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(controller.lastFailedDictation != nil)
+        controller.dismissFailedDictation()
+        #expect(controller.lastFailedDictation == nil)
+    }
+
+    @Test func retryUsesUpdatedModelSettingsAfterModelFailure() async {
+        let clip = AudioClip(wavData: Data(repeating: 4, count: 100), durationSeconds: 1.2)
+        let provider = FakeProvider(result: .failure(.modelUnavailable(modelID: "gemini-transcribe-1", message: "Not found")))
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: provider,
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123"
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        var updated = controller.settings
+        updated.modelPreset = .flashLite
+        controller.updateSettings(updated)
+
+        provider.result = .success(TranscriptionResult(text: "Retried on Flash", modelID: "gemini-3.5-flash-lite", latencySeconds: 0.4))
+        controller.retryLastFailedDictation()
+        await controller.waitForPendingWork()
+
+        #expect(provider.lastRequestedModelID == "gemini-3.5-flash-lite")
+        #expect(controller.history.first?.modelID == "gemini-3.5-flash-lite")
+        #expect(controller.lastFailedDictation == nil)
     }
 
     private func makeController(
@@ -151,8 +241,9 @@ private final class FakeRecorder: AudioRecorderProtocol, @unchecked Sendable {
 }
 
 private final class FakeProvider: TranscriptionProvider, @unchecked Sendable {
-    let result: Result<TranscriptionResult, TranscriptionError>
+    var result: Result<TranscriptionResult, TranscriptionError>
     var callCount = 0
+    var lastRequestedModelID: String?
 
     init(result: Result<TranscriptionResult, TranscriptionError>) {
         self.result = result
@@ -160,6 +251,7 @@ private final class FakeProvider: TranscriptionProvider, @unchecked Sendable {
 
     func transcribe(_ request: TranscriptionRequest, apiKey: String) async throws -> TranscriptionResult {
         callCount += 1
+        lastRequestedModelID = request.modelID
         return try result.get()
     }
 
