@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreGraphics
 import Observation
 
 @MainActor
@@ -8,6 +9,7 @@ import Observation
 final class PermissionsManager {
     private(set) var microphoneAuthorized = false
     private(set) var accessibilityTrusted = false
+    private(set) var screenRecordingAuthorized = false
 
     init() {
         refresh()
@@ -16,6 +18,7 @@ final class PermissionsManager {
     func refresh() {
         microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         accessibilityTrusted = AXIsProcessTrusted()
+        screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
     }
 
     func requestMicrophonePermission() async -> Bool {
@@ -41,6 +44,10 @@ final class PermissionsManager {
         accessibilityTrusted = AXIsProcessTrustedWithOptions(options)
     }
 
+    func requestScreenRecordingPermission() {
+        screenRecordingAuthorized = CGRequestScreenCaptureAccess()
+    }
+
     func openMicrophoneSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else {
             return
@@ -50,6 +57,13 @@ final class PermissionsManager {
 
     func openAccessibilitySettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openScreenRecordingSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else {
             return
         }
         NSWorkspace.shared.open(url)

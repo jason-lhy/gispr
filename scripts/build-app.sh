@@ -49,7 +49,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Gispr needs microphone access to record your voice for dictation.</string>
+  <string>Gispr needs microphone access to record your voice for dictation and meetings.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Gispr captures system audio during meetings to transcribe remote participants.</string>
 </dict>
 </plist>
 EOF
