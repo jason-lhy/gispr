@@ -230,8 +230,8 @@ struct MeetingSessionControllerTests {
                 AppSettings(
                     engineMode: .localOnly,
                     meetingEngineMode: .geminiOnly,
-                    meetingModelPreset: .flash,
-                    meetingSummaryModelPreset: .flashLite
+                    meetingModelPreset: .flash38,
+                    meetingSummaryModelPreset: .neon
                 )
             },
             store: store
@@ -241,15 +241,15 @@ struct MeetingSessionControllerTests {
         await controller.stopAndProcessMeeting()
 
         #expect(ai.transcribeCallCount == 1)
-        #expect(ai.lastTranscribeModelID == "gemini-3.5-flash")
-        #expect(ai.lastSummaryModelID == "gemini-3.5-flash-lite")
+        #expect(ai.lastTranscribeModelID == "gemini-3.8-flash")
+        #expect(ai.lastSummaryModelID == "gemini-4-neon")
         #expect(localProvider.callCount == 0)
 
         let record = controller.meetings.first!
         #expect(record.status == .completed)
         #expect(record.transcript == "Speaker 1: Decoupled meeting transcript.")
-        #expect(record.transcriptModelID == "gemini-3.5-flash")
-        #expect(record.summaryModelID == "gemini-3.5-flash-lite")
+        #expect(record.transcriptModelID == "gemini-3.8-flash")
+        #expect(record.summaryModelID == "gemini-4-neon")
         #expect(record.summaryMarkdown == "### Summary\nGenerated via Gemini.")
     }
 }

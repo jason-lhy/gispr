@@ -28,6 +28,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var meetingModelPreset: GeminiModelPreset
     public var meetingCustomModelID: String
     public var meetingSummaryModelPreset: MeetingSummaryModelPreset
+    public var meetingSummaryCustomModelID: String
     public var hotkeys: [HotkeyBinding]
     public var customVocabulary: [String]
     public var snippets: [TextSnippet]
@@ -50,7 +51,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         meetingEngineMode: TranscriptionEngineMode = .geminiWithLocalFallback,
         meetingModelPreset: GeminiModelPreset = .transcribeSmart,
         meetingCustomModelID: String = "",
-        meetingSummaryModelPreset: MeetingSummaryModelPreset = .flash,
+        meetingSummaryModelPreset: MeetingSummaryModelPreset = .flash38,
+        meetingSummaryCustomModelID: String = "",
         hotkeys: [HotkeyBinding] = [.rightOption],
         customVocabulary: [String] = [],
         snippets: [TextSnippet] = [],
@@ -73,6 +75,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.meetingModelPreset = meetingModelPreset
         self.meetingCustomModelID = meetingCustomModelID
         self.meetingSummaryModelPreset = meetingSummaryModelPreset
+        self.meetingSummaryCustomModelID = meetingSummaryCustomModelID
         self.hotkeys = Self.normalizeHotkeys(hotkeys)
         self.customVocabulary = customVocabulary
         self.snippets = snippets
@@ -97,6 +100,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case meetingModelPreset
         case meetingCustomModelID
         case meetingSummaryModelPreset
+        case meetingSummaryCustomModelID
         case hotkeys
         case legacyHotkey = "hotkey"
         case customVocabulary
@@ -122,7 +126,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.meetingEngineMode = try container.decodeIfPresent(TranscriptionEngineMode.self, forKey: .meetingEngineMode) ?? .geminiWithLocalFallback
         self.meetingModelPreset = try container.decodeIfPresent(GeminiModelPreset.self, forKey: .meetingModelPreset) ?? .transcribeSmart
         self.meetingCustomModelID = try container.decodeIfPresent(String.self, forKey: .meetingCustomModelID) ?? ""
-        self.meetingSummaryModelPreset = try container.decodeIfPresent(MeetingSummaryModelPreset.self, forKey: .meetingSummaryModelPreset) ?? .flash
+        self.meetingSummaryModelPreset = try container.decodeIfPresent(MeetingSummaryModelPreset.self, forKey: .meetingSummaryModelPreset) ?? .flash38
+        self.meetingSummaryCustomModelID = try container.decodeIfPresent(String.self, forKey: .meetingSummaryCustomModelID) ?? ""
 
         if let decodedList = try container.decodeIfPresent([HotkeyBinding].self, forKey: .hotkeys),
            !decodedList.isEmpty {
@@ -157,6 +162,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(meetingModelPreset, forKey: .meetingModelPreset)
         try container.encode(meetingCustomModelID, forKey: .meetingCustomModelID)
         try container.encode(meetingSummaryModelPreset, forKey: .meetingSummaryModelPreset)
+        try container.encode(meetingSummaryCustomModelID, forKey: .meetingSummaryCustomModelID)
         try container.encode(Self.normalizeHotkeys(hotkeys), forKey: .hotkeys)
         try container.encode(customVocabulary, forKey: .customVocabulary)
         try container.encode(snippets, forKey: .snippets)
@@ -193,7 +199,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 
     public var resolvedMeetingSummaryModelID: String {
-        meetingSummaryModelPreset.modelID
+        if meetingSummaryModelPreset == .custom {
+            let trimmed = meetingSummaryCustomModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? MeetingSummaryModelPreset.flash38.modelID : trimmed
+        }
+        return meetingSummaryModelPreset.modelID
     }
 
     public var usesDedicatedTranscribeConfig: Bool {

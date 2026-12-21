@@ -115,7 +115,7 @@ struct GeminiClient: Sendable {
         guard let parts = decoded.candidates?.first?.content?.parts else {
             return ""
         }
-        return parts.compactMap(\.text).joined()
+        return parts.filter { $0.thought != true }.compactMap(\.text).joined()
     }
 
     static func mapHTTPError(statusCode: Int, data: Data, modelID: String) -> TranscriptionError {
@@ -154,6 +154,7 @@ private struct GeminiGenerateContentResponse: Decodable {
         struct Content: Decodable {
             struct Part: Decodable {
                 let text: String?
+                let thought: Bool?
             }
             let parts: [Part]?
         }

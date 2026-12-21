@@ -61,4 +61,23 @@ struct GeminiClientTests {
             Issue.record("Unexpected error: \(error)")
         }
     }
+
+    @Test func decodeCandidateTextExcludesThoughtParts() throws {
+        let json = """
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  { "thought": true, "text": "internal plan" },
+                  { "text": "### Summary\\nFinal answer" }
+                ]
+              }
+            }
+          ]
+        }
+        """
+        let decoded = try GeminiClient.decodeCandidateText(from: Data(json.utf8))
+        #expect(decoded == "### Summary\nFinal answer")
+    }
 }

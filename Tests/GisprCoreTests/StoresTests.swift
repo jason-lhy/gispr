@@ -17,7 +17,8 @@ struct StoresTests {
             meetingEngineMode: .geminiOnly,
             meetingModelPreset: .custom,
             meetingCustomModelID: "gemini-3.5-flash",
-            meetingSummaryModelPreset: .flashLite,
+            meetingSummaryModelPreset: .custom,
+            meetingSummaryCustomModelID: "gemini-4-carbon",
             hotkeys: [.fnKey],
             customVocabulary: ["Gispr", "ScreenCaptureKit"],
             snippets: [snippet],
@@ -36,7 +37,7 @@ struct StoresTests {
         #expect(store.load() == updated)
         #expect(updated.resolvedModelID == "gemini-3.5-flash-lite")
         #expect(updated.resolvedMeetingTranscribeModelID == "gemini-3.5-flash")
-        #expect(updated.resolvedMeetingSummaryModelID == "gemini-3.5-flash-lite")
+        #expect(updated.resolvedMeetingSummaryModelID == "gemini-4-carbon")
         #expect(!updated.usesDedicatedTranscribeConfig)
     }
 
@@ -86,7 +87,8 @@ struct StoresTests {
         #expect(loadedSettings.meetingEngineMode == .geminiWithLocalFallback)
         #expect(loadedSettings.meetingModelPreset == .transcribeSmart)
         #expect(loadedSettings.meetingCustomModelID == "")
-        #expect(loadedSettings.meetingSummaryModelPreset == .flash)
+        #expect(loadedSettings.meetingSummaryModelPreset == .flash38)
+        #expect(loadedSettings.meetingSummaryCustomModelID == "")
         #expect(loadedSettings.pauseMediaDuringDictation == true)
         #expect(loadedSettings.snippets.isEmpty)
         #expect(loadedSettings.autoSpaceCJKAndLatin == true)
