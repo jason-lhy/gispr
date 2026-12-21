@@ -117,6 +117,18 @@ struct SettingsView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
+                Toggle("Adapt tone & punctuation to active app", isOn: adaptStyleBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle("Polish local transcripts with Gemini Flash-Lite", isOn: polishLocalBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle("Voice-edit selected text (Command Mode)", isOn: commandModeBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
                 Toggle("Restore original clipboard after auto-paste", isOn: restoreClipboardBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
@@ -612,6 +624,39 @@ struct SettingsView: View {
             set: { newValue in
                 var updated = controller.settings
                 updated.stripTrailingPeriodForShortText = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var adaptStyleBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.adaptStyleToFrontmostApp },
+            set: { newValue in
+                var updated = controller.settings
+                updated.adaptStyleToFrontmostApp = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var polishLocalBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.polishLocalWithGemini },
+            set: { newValue in
+                var updated = controller.settings
+                updated.polishLocalWithGemini = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var commandModeBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.enableSelectionCommandMode },
+            set: { newValue in
+                var updated = controller.settings
+                updated.enableSelectionCommandMode = newValue
                 controller.updateSettings(updated)
             }
         )

@@ -77,6 +77,15 @@ struct FloatingHUDView: View {
 
                 WaveformBarsView(level: controller.audioLevel)
 
+                if controller.activeSelectionLength > 0 {
+                    Text("Edit selection")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xFFB86C))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(hex: 0xFFB86C).opacity(0.18), in: Capsule())
+                }
+
                 Text(formatElapsed(elapsed))
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.85))

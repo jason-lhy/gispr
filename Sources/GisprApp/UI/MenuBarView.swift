@@ -92,6 +92,22 @@ struct MenuBarView: View {
             .tint(meetingController.isRecording ? GisprTheme.accent : .secondary)
             .disabled(meetingController.isProcessing)
 
+            if !controller.history.isEmpty {
+                Button {
+                    controller.repasteLastDictation()
+                } label: {
+                    HStack {
+                        Image(systemName: "doc.on.clipboard")
+                        Text("Re-paste last dictation")
+                        Spacer()
+                    }
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 10)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isRecording || isBusyProcessing)
+            }
+
             Divider()
 
             recentHistorySection

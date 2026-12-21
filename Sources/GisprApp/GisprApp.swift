@@ -28,7 +28,9 @@ final class AppContainer {
             settingsStore: SettingsStore(),
             historyStore: HistoryStore(),
             mediaController: SystemMediaController(),
-            soundPlayer: SoundCuePlayer()
+            soundPlayer: SoundCuePlayer(),
+            contextProvider: ActiveAppContextMonitor(),
+            refiner: GeminiTextRefinementService()
         )
         self.controller = controller
         self.meetingController = MeetingSessionController(

@@ -13,6 +13,7 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
 - Automatically pauses active system media playback when dictation starts and resumes when recording stops or cancels (configurable in **Settings**, enabled by default).
 - Supports **Snippets** (phrase expansion and recurring typo fixes), automatic Chinese-English spacing, optional trailing-period removal on short dictations, subtle start/stop/cancel sound cues, and preferred microphone selection.
+- Adapts punctuation/tone to the active app (Chat, Code, Document), supports optional Gemini Flash-Lite polishing of local transcripts, voice-editing highlighted text (**Command Mode**), focus-safe copy fallback when no text field is active, and one-click **Re-paste last dictation**.
 - Local JSON history for recent dictations in `~/Library/Application Support/Gispr/` with single-entry delete and silence filtering.
 - Retains the last failed recording in memory so transient errors can be retried in one click from the HUD, menu bar, or Dictation feed.
 - Studio Sidebar workspace UI with transparent full-size titlebar and warm stone/charcoal light & dark palettes: **Dictation** feed with search, engine filters, tactile shortcut keycaps, and floating Record pill; **Meetings**; **Vocabulary**; **Snippets**; and **Settings**.

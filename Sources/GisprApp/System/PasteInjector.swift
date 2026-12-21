@@ -4,7 +4,7 @@ import Foundation
 import GisprCore
 
 struct PasteInjector: TextInjectorProtocol {
-    func inject(text: String, restoreClipboard: Bool) async -> InjectionOutcome {
+    func inject(text: String, restoreClipboard: Bool, allowAutoPaste: Bool) async -> InjectionOutcome {
         let trusted = AXIsProcessTrusted()
 
         let snapshot: [[NSPasteboard.PasteboardType: Data]] = await MainActor.run {
@@ -13,6 +13,12 @@ struct PasteInjector: TextInjectorProtocol {
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
             return saved
+        }
+
+        guard allowAutoPaste else {
+            return .copiedToClipboardOnly(
+                reason: "No active text field focused. Copied to clipboard."
+            )
         }
 
         guard trusted else {

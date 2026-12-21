@@ -66,14 +66,32 @@ struct DictationHomeView: View {
             Spacer()
 
             if !controller.history.isEmpty {
-                Button("Clear all") {
-                    controller.clearHistory()
+                HStack(spacing: 12) {
+                    Text("\(controller.history.count) notes · \(totalCharacterCount) chars")
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textTertiary)
+
+                    Button("Re-paste last") {
+                        controller.repasteLastDictation()
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.textSecondary)
+                    .buttonStyle(.plain)
+
+                    Button("Clear all") {
+                        controller.clearHistory()
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.textSecondary)
+                    .buttonStyle(.plain)
                 }
-                .font(.system(size: 12))
-                .foregroundStyle(theme.textSecondary)
-                .buttonStyle(.plain)
             }
         }
+    }
+
+    private var totalCharacterCount: Int {
+        controller.history.reduce(0) { $0 + $1.text.count }
     }
 
     private var searchAndFilterBar: some View {
