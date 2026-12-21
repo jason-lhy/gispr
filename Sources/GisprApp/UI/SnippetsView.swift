@@ -168,17 +168,15 @@ struct SnippetsView: View {
         let trigger = triggerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trigger.isEmpty else { return }
 
-        var updated = controller.settings
-        updated.snippets.insert(TextSnippet(trigger: trigger, replacement: replacementDraft), at: 0)
-        controller.updateSettings(updated)
+        controller.updateSettings {
+            $0.snippets.insert(TextSnippet(trigger: trigger, replacement: replacementDraft), at: 0)
+        }
         triggerDraft = ""
         replacementDraft = ""
     }
 
     private func deleteSnippet(id: UUID) {
-        var updated = controller.settings
-        updated.snippets.removeAll { $0.id == id }
-        controller.updateSettings(updated)
+        controller.updateSettings { $0.snippets.removeAll { $0.id == id } }
     }
 
     private func toggleBinding(for id: UUID) -> Binding<Bool> {
@@ -187,10 +185,10 @@ struct SnippetsView: View {
                 controller.settings.snippets.first { $0.id == id }?.isEnabled ?? false
             },
             set: { newValue in
-                var updated = controller.settings
-                if let index = updated.snippets.firstIndex(where: { $0.id == id }) {
-                    updated.snippets[index].isEnabled = newValue
-                    controller.updateSettings(updated)
+                controller.updateSettings { settings in
+                    if let index = settings.snippets.firstIndex(where: { $0.id == id }) {
+                        settings.snippets[index].isEnabled = newValue
+                    }
                 }
             }
         )

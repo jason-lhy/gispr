@@ -45,7 +45,51 @@ final class AppContainer {
             controller?.handleHotkeyEvent(event)
         }
         self.hudController = FloatingHUDController(controller: controller)
+        controller.onSettingsChanged = { [weak self] previous, updated in
+            guard let self else { return }
+            if previous.hotkeys != updated.hotkeys {
+                self.hotkeyMonitor.updateBindings(updated.hotkeys)
+            }
+            if previous.preferredMicrophoneUID != updated.preferredMicrophoneUID {
+                self.recorder.setPreferredDeviceUID(updated.preferredMicrophoneUID)
+            }
+        }
         self.hotkeyMonitor.start()
+    }
+
+    var needsGeminiKeyWarning: Bool {
+        let mode = controller.settings.engineMode
+        let hasLocal = localModels.isDownloaded(controller.settings.localModelPreset.variantID)
+        switch mode {
+        case .geminiOnly:
+            return keychain.source == .none
+        case .geminiWithLocalFallback:
+            return keychain.source == .none && !hasLocal
+        case .localOnly:
+            return false
+        }
+    }
+
+    var needsLocalModelWarning: Bool {
+        guard controller.settings.engineMode != .geminiOnly else { return false }
+        return !localModels.isDownloaded(controller.settings.localModelPreset.variantID)
+    }
+
+    var needsSetupAttention: Bool {
+        needsGeminiKeyWarning || !permissions.microphoneAuthorized || !permissions.accessibilityTrusted
+    }
+
+    var shouldShowMenuBarWarnings: Bool {
+        needsGeminiKeyWarning || needsLocalModelWarning || !permissions.microphoneAuthorized || !permissions.accessibilityTrusted
+    }
+
+    func setHotkeyRecordingSuspended(_ suspended: Bool) {
+        hotkeyMonitor.setSuspended(suspended)
+    }
+
+    func refreshPermissionsAndHotkeys() {
+        permissions.refresh()
+        hotkeyMonitor.restartIfNeeded()
     }
 }
 
@@ -96,27 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return mainWindowController
         }
 
-        let workspaceView = MainWorkspaceView(
-            controller: container.controller,
-            meetingController: container.meetingController,
-            permissions: container.permissions,
-            launchAtLogin: container.launchAtLogin,
-            localModels: container.localModels,
-            audioDevices: container.audioDevices,
-            keychain: container.keychain,
-            onHotkeysChanged: { [weak self] newBindings in
-                self?.container.hotkeyMonitor.updateBindings(newBindings)
-            },
-            onHotkeyRecordingChanged: { [weak self] isRecording in
-                self?.container.hotkeyMonitor.setSuspended(isRecording)
-            },
-            onPreferredMicrophoneChanged: { [weak self] uid in
-                self?.container.recorder.setPreferredDeviceUID(uid)
-            },
-            onPermissionsRefreshed: { [weak self] in
-                self?.container.hotkeyMonitor.restartIfNeeded()
-            }
-        )
+        let workspaceView = MainWorkspaceView(container: container)
         let hostingController = NSHostingController(rootView: workspaceView)
         hostingController.sizingOptions = []
         let window = NSWindow(contentViewController: hostingController)
@@ -142,11 +166,7 @@ struct GisprApp: App {
     var body: some Scene {
         MenuBarExtra {
             MenuBarView(
-                controller: appDelegate.container.controller,
-                meetingController: appDelegate.container.meetingController,
-                permissions: appDelegate.container.permissions,
-                localModels: appDelegate.container.localModels,
-                keychain: appDelegate.container.keychain,
+                container: appDelegate.container,
                 openSettingsWindow: {
                     appDelegate.showMainWindow()
                 }

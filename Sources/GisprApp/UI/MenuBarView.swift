@@ -3,12 +3,12 @@ import GisprCore
 import SwiftUI
 
 struct MenuBarView: View {
-    let controller: DictationSessionController
-    let meetingController: MeetingSessionController
-    let permissions: PermissionsManager
-    let localModels: LocalModelManager
-    let keychain: KeychainStore
+    let container: AppContainer
     let openSettingsWindow: () -> Void
+
+    private var controller: DictationSessionController { container.controller }
+    private var meetingController: MeetingSessionController { container.meetingController }
+    private var permissions: PermissionsManager { container.permissions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -22,7 +22,7 @@ struct MenuBarView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            if shouldShowWarnings {
+            if container.shouldShowMenuBarWarnings {
                 warningsSection
             }
 
@@ -156,12 +156,12 @@ struct MenuBarView: View {
 
     private var warningsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if needsGeminiKeyWarning {
+            if container.needsGeminiKeyWarning {
                 warningRow(text: "Gemini API key not configured", actionTitle: "Add") {
                     openSettingsWindow()
                 }
             }
-            if needsLocalModelWarning {
+            if container.needsLocalModelWarning {
                 warningRow(text: "Local WhisperKit model not downloaded", actionTitle: "Download") {
                     openSettingsWindow()
                 }
@@ -246,29 +246,6 @@ struct MenuBarView: View {
                 controller.setEngineMode(newMode)
             }
         )
-    }
-
-    private var needsGeminiKeyWarning: Bool {
-        let mode = controller.settings.engineMode
-        let hasLocal = localModels.isDownloaded(controller.settings.localModelPreset.variantID)
-        switch mode {
-        case .geminiOnly:
-            return keychain.source == .none
-        case .geminiWithLocalFallback:
-            return keychain.source == .none && !hasLocal
-        case .localOnly:
-            return false
-        }
-    }
-
-    private var needsLocalModelWarning: Bool {
-        let mode = controller.settings.engineMode
-        guard mode != .geminiOnly else { return false }
-        return !localModels.isDownloaded(controller.settings.localModelPreset.variantID)
-    }
-
-    private var shouldShowWarnings: Bool {
-        needsGeminiKeyWarning || needsLocalModelWarning || !permissions.microphoneAuthorized || !permissions.accessibilityTrusted
     }
 
     private var isRecording: Bool {

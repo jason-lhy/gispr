@@ -109,17 +109,13 @@ struct VocabularyView: View {
         let term = trimmedNewTerm
         guard !term.isEmpty else { return }
         let updated = AppSettings.normalizeVocabulary(controller.settings.customVocabulary + [term])
-        var settings = controller.settings
-        settings.customVocabulary = updated
-        controller.updateSettings(settings)
+        controller.updateSettings { $0.customVocabulary = updated }
         vocabularyText = updated.joined(separator: "\n")
         newTerm = ""
     }
 
     private func saveTerms(from rawText: String) {
         let terms = rawText.components(separatedBy: .newlines)
-        var settings = controller.settings
-        settings.customVocabulary = AppSettings.normalizeVocabulary(terms)
-        controller.updateSettings(settings)
+        controller.updateSettings { $0.customVocabulary = AppSettings.normalizeVocabulary(terms) }
     }
 }

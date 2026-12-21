@@ -3,16 +3,14 @@ import GisprCore
 import SwiftUI
 
 struct SettingsView: View {
-    let controller: DictationSessionController
-    let permissions: PermissionsManager
-    let launchAtLogin: LaunchAtLoginManager
-    let localModels: LocalModelManager
-    let audioDevices: AudioInputDeviceManager
-    let keychain: KeychainStore
-    let onHotkeysChanged: ([HotkeyBinding]) -> Void
-    let onHotkeyRecordingChanged: (Bool) -> Void
-    let onPreferredMicrophoneChanged: (String?) -> Void
-    let onPermissionsRefreshed: () -> Void
+    let container: AppContainer
+
+    private var controller: DictationSessionController { container.controller }
+    private var permissions: PermissionsManager { container.permissions }
+    private var launchAtLogin: LaunchAtLoginManager { container.launchAtLogin }
+    private var localModels: LocalModelManager { container.localModels }
+    private var audioDevices: AudioInputDeviceManager { container.audioDevices }
+    private var keychain: KeychainStore { container.keychain }
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var apiKeyDraft = ""
@@ -64,7 +62,7 @@ struct SettingsView: View {
                 HotkeyRecorderView(
                     bindings: hotkeysBinding,
                     accessibilityTrusted: permissions.accessibilityTrusted,
-                    onRecordingStateChanged: onHotkeyRecordingChanged
+                    onRecordingStateChanged: { container.setHotkeyRecordingSuspended($0) }
                 )
 
                 sectionDivider
@@ -457,8 +455,7 @@ struct SettingsView: View {
                 HStack {
                     Spacer()
                     Button("Refresh status") {
-                        permissions.refresh()
-                        onPermissionsRefreshed()
+                        container.refreshPermissionsAndHotkeys()
                     }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.textSecondary)
@@ -549,137 +546,32 @@ struct SettingsView: View {
         return "Not downloaded"
     }
 
-    private var localModelPresetBinding: Binding<LocalWhisperModelPreset> {
+    private func settingBinding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
         Binding(
-            get: { controller.settings.localModelPreset },
+            get: { controller.settings[keyPath: keyPath] },
             set: { newValue in
-                var updated = controller.settings
-                updated.localModelPreset = newValue
-                controller.updateSettings(updated)
+                controller.updateSettings { $0[keyPath: keyPath] = newValue }
             }
         )
     }
 
-    private var modelPresetBinding: Binding<GeminiModelPreset> {
-        Binding(
-            get: { controller.settings.modelPreset },
-            set: { newValue in
-                var updated = controller.settings
-                updated.modelPreset = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
+    private var localModelPresetBinding: Binding<LocalWhisperModelPreset> { settingBinding(\.localModelPreset) }
+    private var modelPresetBinding: Binding<GeminiModelPreset> { settingBinding(\.modelPreset) }
+    private var preferredMicrophoneBinding: Binding<String?> { settingBinding(\.preferredMicrophoneUID) }
+    private var playSoundCuesBinding: Binding<Bool> { settingBinding(\.playSoundCues) }
+    private var autoSpaceBinding: Binding<Bool> { settingBinding(\.autoSpaceCJKAndLatin) }
+    private var stripTrailingPeriodBinding: Binding<Bool> { settingBinding(\.stripTrailingPeriodForShortText) }
+    private var adaptStyleBinding: Binding<Bool> { settingBinding(\.adaptStyleToFrontmostApp) }
+    private var polishLocalBinding: Binding<Bool> { settingBinding(\.polishLocalWithGemini) }
+    private var commandModeBinding: Binding<Bool> { settingBinding(\.enableSelectionCommandMode) }
+    private var pauseMediaBinding: Binding<Bool> { settingBinding(\.pauseMediaDuringDictation) }
+    private var restoreClipboardBinding: Binding<Bool> { settingBinding(\.restoreClipboardAfterPaste) }
 
     private var hotkeysBinding: Binding<[HotkeyBinding]> {
         Binding(
             get: { controller.settings.hotkeys },
             set: { newValue in
-                let normalized = AppSettings.normalizeHotkeys(newValue)
-                var updated = controller.settings
-                updated.hotkeys = normalized
-                controller.updateSettings(updated)
-                onHotkeysChanged(normalized)
-            }
-        )
-    }
-
-    private var preferredMicrophoneBinding: Binding<String?> {
-        Binding(
-            get: { controller.settings.preferredMicrophoneUID },
-            set: { newValue in
-                var updated = controller.settings
-                updated.preferredMicrophoneUID = newValue
-                controller.updateSettings(updated)
-                onPreferredMicrophoneChanged(newValue)
-            }
-        )
-    }
-
-    private var playSoundCuesBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.playSoundCues },
-            set: { newValue in
-                var updated = controller.settings
-                updated.playSoundCues = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var autoSpaceBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.autoSpaceCJKAndLatin },
-            set: { newValue in
-                var updated = controller.settings
-                updated.autoSpaceCJKAndLatin = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var stripTrailingPeriodBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.stripTrailingPeriodForShortText },
-            set: { newValue in
-                var updated = controller.settings
-                updated.stripTrailingPeriodForShortText = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var adaptStyleBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.adaptStyleToFrontmostApp },
-            set: { newValue in
-                var updated = controller.settings
-                updated.adaptStyleToFrontmostApp = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var polishLocalBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.polishLocalWithGemini },
-            set: { newValue in
-                var updated = controller.settings
-                updated.polishLocalWithGemini = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var commandModeBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.enableSelectionCommandMode },
-            set: { newValue in
-                var updated = controller.settings
-                updated.enableSelectionCommandMode = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var pauseMediaBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.pauseMediaDuringDictation },
-            set: { newValue in
-                var updated = controller.settings
-                updated.pauseMediaDuringDictation = newValue
-                controller.updateSettings(updated)
-            }
-        )
-    }
-
-    private var restoreClipboardBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.restoreClipboardAfterPaste },
-            set: { newValue in
-                var updated = controller.settings
-                updated.restoreClipboardAfterPaste = newValue
-                controller.updateSettings(updated)
+                controller.updateSettings { $0.hotkeys = AppSettings.normalizeHotkeys(newValue) }
             }
         )
     }

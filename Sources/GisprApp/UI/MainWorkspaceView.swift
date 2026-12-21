@@ -32,23 +32,16 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
 }
 
 struct MainWorkspaceView: View {
-    let controller: DictationSessionController
-    let meetingController: MeetingSessionController
-    let permissions: PermissionsManager
-    let launchAtLogin: LaunchAtLoginManager
-    let localModels: LocalModelManager
-    let audioDevices: AudioInputDeviceManager
-    let keychain: KeychainStore
-    let onHotkeysChanged: ([HotkeyBinding]) -> Void
-    let onHotkeyRecordingChanged: (Bool) -> Void
-    let onPreferredMicrophoneChanged: (String?) -> Void
-    let onPermissionsRefreshed: () -> Void
+    let container: AppContainer
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selection: WorkspaceDestination = .dictation
     @State private var hoveredDestination: WorkspaceDestination?
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var controller: DictationSessionController { container.controller }
+    private var meetingController: MeetingSessionController { container.meetingController }
+    private var localModels: LocalModelManager { container.localModels }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -68,9 +61,9 @@ struct MainWorkspaceView: View {
         .background(theme.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .onAppear {
-            permissions.refresh()
-            launchAtLogin.refresh()
-            localModels.refreshDownloadedModels()
+            container.permissions.refresh()
+            container.launchAtLogin.refresh()
+            container.localModels.refreshDownloadedModels()
         }
     }
 
@@ -133,7 +126,7 @@ struct MainWorkspaceView: View {
                     Circle()
                         .fill(GisprTheme.accent)
                         .frame(width: 6, height: 6)
-                } else if item == .settings, needsSetupAttention {
+                } else if item == .settings, container.needsSetupAttention {
                     Circle()
                         .fill(theme.warningText)
                         .frame(width: 6, height: 6)
@@ -235,40 +228,18 @@ struct MainWorkspaceView: View {
         case .dictation:
             DictationHomeView(controller: controller)
         case .meetings:
-            MeetingsView(meetingController: meetingController, permissions: permissions)
+            MeetingsView(meetingController: meetingController, permissions: container.permissions)
         case .vocabulary:
             VocabularyView(controller: controller)
         case .snippets:
             SnippetsView(controller: controller)
         case .settings:
-            SettingsView(
-                controller: controller,
-                permissions: permissions,
-                launchAtLogin: launchAtLogin,
-                localModels: localModels,
-                audioDevices: audioDevices,
-                keychain: keychain,
-                onHotkeysChanged: onHotkeysChanged,
-                onHotkeyRecordingChanged: onHotkeyRecordingChanged,
-                onPreferredMicrophoneChanged: onPreferredMicrophoneChanged,
-                onPermissionsRefreshed: onPermissionsRefreshed
-            )
+            SettingsView(container: container)
         }
     }
 
     private var isDictationRecording: Bool {
         if case .recording = controller.state { return true }
         return false
-    }
-
-    private var needsSetupAttention: Bool {
-        let mode = controller.settings.engineMode
-        let hasLocal = localModels.isDownloaded(controller.settings.localModelPreset.variantID)
-        let missingKey: Bool = switch mode {
-        case .geminiOnly: keychain.source == .none
-        case .geminiWithLocalFallback: keychain.source == .none && !hasLocal
-        case .localOnly: false
-        }
-        return missingKey || !permissions.microphoneAuthorized || !permissions.accessibilityTrusted
     }
 }
