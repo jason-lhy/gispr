@@ -99,7 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hostingController.sizingOptions = []
         let window = NSWindow(contentViewController: hostingController)
         window.title = "Gispr"
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 760, height: 520)
         window.setContentSize(NSSize(width: 880, height: 580))

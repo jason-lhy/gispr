@@ -25,7 +25,7 @@ struct DictationHomeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .padding(.horizontal, 28)
-                    .padding(.top, 24)
+                    .padding(.top, 28)
                     .padding(.bottom, 16)
 
                 searchAndFilterBar

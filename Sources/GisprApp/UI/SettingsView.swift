@@ -36,7 +36,8 @@ struct SettingsView: View {
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 28)
-            .padding(.vertical, 24)
+            .padding(.top, 28)
+            .padding(.bottom, 24)
         }
         .onAppear {
             if apiKeyDraft.isEmpty {

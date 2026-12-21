@@ -48,7 +48,8 @@ struct MeetingsView: View {
             )
         }
         .padding(.horizontal, 28)
-        .padding(.vertical, 24)
+        .padding(.top, 28)
+        .padding(.bottom, 24)
         .onAppear {
             permissions.refresh()
             if selectedMeetingID == nil {

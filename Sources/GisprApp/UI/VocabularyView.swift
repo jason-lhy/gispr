@@ -94,7 +94,8 @@ struct VocabularyView: View {
             }
         }
         .padding(.horizontal, 28)
-        .padding(.vertical, 24)
+        .padding(.top, 28)
+        .padding(.bottom, 24)
         .onAppear {
             vocabularyText = controller.settings.customVocabulary.joined(separator: "\n")
         }

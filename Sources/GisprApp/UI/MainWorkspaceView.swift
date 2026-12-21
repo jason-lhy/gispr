@@ -61,6 +61,7 @@ struct MainWorkspaceView: View {
         }
         .frame(minWidth: 760, idealWidth: 880, minHeight: 520, idealHeight: 580)
         .background(theme.canvas)
+        .ignoresSafeArea(.container, edges: .top)
         .onAppear {
             permissions.refresh()
             launchAtLogin.refresh()
@@ -78,7 +79,7 @@ struct MainWorkspaceView: View {
                 Spacer()
             }
             .padding(.horizontal, 16)
-            .padding(.top, 18)
+            .padding(.top, 38)
             .padding(.bottom, 18)
 
             VStack(spacing: 3) {
