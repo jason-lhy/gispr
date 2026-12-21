@@ -53,6 +53,7 @@ struct MainWorkspaceView: View {
     private var controller: DictationSessionController { container.controller }
     private var meetingController: MeetingSessionController { container.meetingController }
     private var localModels: LocalModelManager { container.localModels }
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -124,7 +125,7 @@ struct MainWorkspaceView: View {
                     .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
                     .frame(width: 18)
 
-                Text(item.title)
+                Text(s.destinationTitle(item))
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
 
@@ -173,7 +174,7 @@ struct MainWorkspaceView: View {
                 Circle()
                     .fill(theme.localBadgeText)
                     .frame(width: 5, height: 5)
-                Text("Local GPU ready")
+                Text(s.t("Local GPU ready", "本地 GPU 已就绪"))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.textSecondary)
             }
@@ -182,7 +183,7 @@ struct MainWorkspaceView: View {
                 Circle()
                     .fill(theme.textTertiary)
                     .frame(width: 5, height: 5)
-                Text("Local model on disk")
+                Text(s.t("Local model on disk", "本地模型已下载"))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.textSecondary)
             }
@@ -190,7 +191,7 @@ struct MainWorkspaceView: View {
             Button {
                 selection = .settings
             } label: {
-                Text("Download local model")
+                Text(s.t("Download local model", "下载本地模型"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.warningText)
             }

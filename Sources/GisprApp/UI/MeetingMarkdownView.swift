@@ -1,9 +1,11 @@
 import AppKit
+import GisprCore
 import SwiftUI
 
 struct MeetingMarkdownView: View {
     let markdown: String
     let theme: GisprTheme
+    var language: AppLanguage = .english
     var onToggleTask: ((Int) -> Void)? = nil
     var maxWidth: CGFloat? = 660
 
@@ -88,8 +90,8 @@ struct MeetingMarkdownView: View {
                         taskRowContent(text: text, checked: checked)
                     }
 
-                case .codeBlock(_, let language, let code):
-                    CodeBlockCard(language: language, code: code, theme: theme)
+                case .codeBlock(_, let languageName, let code):
+                    CodeBlockCard(language: languageName, code: code, theme: theme, appLanguage: language)
                 }
             }
         }
@@ -263,13 +265,15 @@ private struct CodeBlockCard: View {
     let language: String
     let code: String
     let theme: GisprTheme
+    var appLanguage: AppLanguage = .english
 
     @State private var didCopy = false
 
     var body: some View {
+        let s = AppStrings(language: appLanguage)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language.isEmpty ? "Snippet" : language)
+                Text(language.isEmpty ? s.t("Snippet", "片段") : language)
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(theme.textTertiary)
                 Spacer()
@@ -285,7 +289,7 @@ private struct CodeBlockCard: View {
                     HStack(spacing: 4) {
                         Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 10))
-                        Text(didCopy ? "Copied" : "Copy")
+                        Text(didCopy ? s.t("Copied", "已复制") : s.t("Copy", "复制"))
                             .font(.system(size: 10.5, weight: .medium))
                     }
                     .foregroundStyle(didCopy ? theme.localBadgeText : theme.textSecondary)

@@ -9,14 +9,15 @@ struct MenuBarView: View {
     private var controller: DictationSessionController { container.controller }
     private var meetingController: MeetingSessionController { container.meetingController }
     private var permissions: PermissionsManager { container.permissions }
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
 
-            Picker("Dictation Engine", selection: engineModeBinding) {
+            Picker(s.t("Dictation Engine", "听写引擎"), selection: engineModeBinding) {
                 ForEach(TranscriptionEngineMode.allCases) { mode in
-                    Text(mode.shortLabel).tag(mode)
+                    Text(s.engineShortLabel(mode)).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
@@ -31,11 +32,11 @@ struct MenuBarView: View {
                     Image(systemName: "arrow.clockwise.circle.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(.orange)
-                    Text(String(format: "Last dictation failed (%.1fs)", failed.clip.durationSeconds))
+                    Text(String(format: s.t("Last dictation failed (%.1fs)", "上次听写失败 (%.1fs)"), failed.clip.durationSeconds))
                         .font(.system(size: 11))
                         .lineLimit(1)
                     Spacer()
-                    Button("Retry") {
+                    Button(s.t("Retry", "重试")) {
                         controller.retryLastFailedDictation()
                     }
                     .font(.system(size: 11, weight: .medium))
@@ -49,7 +50,7 @@ struct MenuBarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Dismiss retained recording")
+                    .help(s.t("Dismiss retained recording", "忽略暂存录音"))
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -61,7 +62,7 @@ struct MenuBarView: View {
             } label: {
                 HStack {
                     Image(systemName: isRecording ? "stop.circle.fill" : "mic.fill")
-                    Text(isRecording ? "Stop and transcribe" : "Start hands-free dictation")
+                    Text(isRecording ? s.t("Stop and transcribe", "停止并转写") : s.t("Start hands-free dictation", "开始免提听写"))
                     Spacer()
                 }
                 .padding(.vertical, 6)
@@ -82,7 +83,7 @@ struct MenuBarView: View {
             } label: {
                 HStack {
                     Image(systemName: meetingController.isRecording ? "stop.circle.fill" : "record.circle")
-                    Text(meetingController.isRecording ? "Stop meeting & summarize" : (meetingController.isProcessing ? "Processing meeting..." : "Start meeting recording"))
+                    Text(meetingController.isRecording ? s.t("Stop meeting & summarize", "停止会议并总结") : (meetingController.isProcessing ? s.t("Processing meeting...", "处理会议中...") : s.t("Start meeting recording", "开始录制会议")))
                     Spacer()
                 }
                 .padding(.vertical, 4)
@@ -98,7 +99,7 @@ struct MenuBarView: View {
                 } label: {
                     HStack {
                         Image(systemName: "doc.on.clipboard")
-                        Text("Re-paste last dictation")
+                        Text(s.t("Re-paste last dictation", "重新粘贴上一条"))
                         Spacer()
                     }
                     .padding(.vertical, 3)
@@ -115,11 +116,11 @@ struct MenuBarView: View {
             Divider()
 
             HStack {
-                Button("Open Gispr...") {
+                Button(s.t("Open Gispr...", "打开 Gispr...")) {
                     openSettingsWindow()
                 }
                 Spacer()
-                Button("Quit Gispr") {
+                Button(s.t("Quit Gispr", "退出 Gispr")) {
                     NSApp.terminate(nil)
                 }
             }
@@ -146,7 +147,10 @@ struct MenuBarView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                Text("Hold \(controller.settings.hotkeysSummary) to dictate, double-tap for hands-free.")
+                Text(s.t(
+                    "Hold \(controller.settings.hotkeysSummary) to dictate, double-tap for hands-free.",
+                    "按住 \(controller.settings.hotkeysSummary) 说话，双击免提。"
+                ))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -157,24 +161,24 @@ struct MenuBarView: View {
     private var warningsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             if container.needsGeminiKeyWarning {
-                warningRow(text: "Gemini API key not configured", actionTitle: "Add") {
+                warningRow(text: s.t("Gemini API key not configured", "尚未配置 Gemini API Key"), actionTitle: s.t("Add", "添加")) {
                     openSettingsWindow()
                 }
             }
             if container.needsLocalModelWarning {
-                warningRow(text: "Local WhisperKit model not downloaded", actionTitle: "Download") {
+                warningRow(text: s.t("Local WhisperKit model not downloaded", "尚未下载本地 WhisperKit 模型"), actionTitle: s.t("Download", "下载")) {
                     openSettingsWindow()
                 }
             }
             if !permissions.microphoneAuthorized {
-                warningRow(text: "Microphone permission required", actionTitle: "Grant") {
+                warningRow(text: s.t("Microphone permission required", "需要麦克风权限"), actionTitle: s.t("Grant", "授权")) {
                     Task {
                         _ = await permissions.requestMicrophonePermission()
                     }
                 }
             }
             if !permissions.accessibilityTrusted {
-                warningRow(text: "Accessibility needed for auto-paste", actionTitle: "Grant") {
+                warningRow(text: s.t("Accessibility needed for auto-paste", "自动粘贴需要辅助功能权限"), actionTitle: s.t("Grant", "授权")) {
                     permissions.promptAccessibilityPermission()
                 }
             }
@@ -202,12 +206,12 @@ struct MenuBarView: View {
 
     private var recentHistorySection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Recent")
+            Text(s.t("Recent", "最近记录"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
 
             if controller.history.isEmpty {
-                Text("No dictations yet.")
+                Text(s.t("No dictations yet.", "暂无听写记录。"))
                     .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 4)
@@ -233,7 +237,7 @@ struct MenuBarView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Click to copy")
+                    .help(s.t("Click to copy", "点击复制"))
                 }
             }
         }
@@ -262,12 +266,12 @@ struct MenuBarView: View {
 
     private var statusText: String {
         switch controller.state {
-        case .idle: "Ready"
-        case .recording: "Recording"
-        case .transcribing: "Transcribing"
-        case .injecting: "Pasting"
-        case .completed: "Done"
-        case .failed: "Error"
+        case .idle: s.t("Ready", "就绪")
+        case .recording: s.t("Recording", "录音中")
+        case .transcribing: s.t("Transcribing", "转写中")
+        case .injecting: s.t("Pasting", "粘贴中")
+        case .completed: s.t("Done", "已完成")
+        case .failed: s.t("Error", "出错")
         }
     }
 

@@ -4,6 +4,8 @@ import SwiftUI
 struct FloatingHUDView: View {
     let controller: DictationSessionController
 
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
+
     var body: some View {
         Group {
             switch controller.state {
@@ -16,7 +18,7 @@ struct FloatingHUDView: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
-                    Text("Transcribing...")
+                    Text(s.t("Transcribing...", "转写中..."))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                 }
@@ -25,7 +27,7 @@ struct FloatingHUDView: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
-                    Text("Pasting...")
+                    Text(s.t("Pasting...", "粘贴中..."))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                 }
@@ -50,7 +52,7 @@ struct FloatingHUDView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if controller.lastFailedDictation != nil {
-                        Button("Retry") {
+                        Button(s.t("Retry", "重试")) {
                             controller.retryLastFailedDictation()
                         }
                         .font(.system(size: 11, weight: .semibold))
@@ -78,7 +80,7 @@ struct FloatingHUDView: View {
                 WaveformBarsView(level: controller.audioLevel)
 
                 if controller.activeSelectionLength > 0 {
-                    Text("Edit selection")
+                    Text(s.t("Edit selection", "编辑选中文字"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color(hex: 0xFFB86C))
                         .padding(.horizontal, 6)
@@ -106,7 +108,7 @@ struct FloatingHUDView: View {
                             .background(.red.opacity(0.85), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Stop and transcribe")
+                    .help(s.t("Stop and transcribe", "停止并转写"))
 
                     Button {
                         controller.cancel()
@@ -118,7 +120,7 @@ struct FloatingHUDView: View {
                             .background(.white.opacity(0.16), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Cancel (Esc)")
+                    .help(s.t("Cancel (Esc)", "取消 (Esc)"))
                 }
             }
         }
@@ -149,12 +151,12 @@ struct FloatingHUDView: View {
 
     private func completionLabel(copiedOnly: Bool, backend: TranscriptionBackend, usedFallback: Bool) -> String {
         if copiedOnly {
-            return backend == .local ? "Copied (Local)" : "Copied to clipboard"
+            return backend == .local ? s.t("Copied (Local)", "已复制（本地）") : s.t("Copied to clipboard", "已复制到剪贴板")
         }
         if usedFallback {
-            return "Pasted (Local fallback)"
+            return s.t("Pasted (Local fallback)", "已粘贴（本地回退）")
         }
-        return backend == .local ? "Pasted (Local)" : "Pasted"
+        return backend == .local ? s.t("Pasted (Local)", "已粘贴（本地）") : s.t("Pasted", "已粘贴")
     }
 }
 

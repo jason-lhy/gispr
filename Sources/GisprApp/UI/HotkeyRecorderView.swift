@@ -5,6 +5,7 @@ import SwiftUI
 struct HotkeyRecorderView: View {
     @Binding var bindings: [HotkeyBinding]
     let accessibilityTrusted: Bool
+    var language: AppLanguage = .english
     let onRecordingStateChanged: (Bool) -> Void
 
     private enum RecordingTarget: Equatable {
@@ -19,13 +20,14 @@ struct HotkeyRecorderView: View {
     @State private var localMonitor: Any?
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var s: AppStrings { AppStrings(language: language) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(bindings.enumerated()), id: \.offset) { index, item in
                 let isReplacingThis = recordingTarget == .replacing(index: index)
                 HStack(spacing: 8) {
-                    Text(isReplacingThis ? "Press key or mouse button..." : item.displayName)
+                    Text(isReplacingThis ? s.t("Press key or mouse button...", "请按下按键或鼠标键...") : item.displayName)
                         .font(.system(size: 12.5, weight: .medium, design: isReplacingThis ? .default : .monospaced))
                         .foregroundStyle(isReplacingThis ? GisprTheme.accent : theme.textPrimary)
                         .padding(.horizontal, 10)
@@ -40,7 +42,7 @@ struct HotkeyRecorderView: View {
                                 .strokeBorder(isReplacingThis ? GisprTheme.accent : theme.border, lineWidth: 1)
                         )
 
-                    Button(isReplacingThis ? "Cancel" : "Change") {
+                    Button(isReplacingThis ? s.t("Cancel", "取消") : s.t("Change", "修改")) {
                         if isReplacingThis {
                             stopRecording()
                         } else {
@@ -56,16 +58,16 @@ struct HotkeyRecorderView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(bindings.count <= 1)
-                    .help("Remove shortcut")
+                    .help(s.t("Remove shortcut", "移除快捷键"))
                 }
             }
 
             HStack(spacing: 8) {
                 if recordingTarget == .addingNew {
-                    Text("Press key or mouse button...")
+                    Text(s.t("Press key or mouse button...", "请按下按键或鼠标键..."))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color.accentColor)
-                    Button("Cancel") {
+                    Button(s.t("Cancel", "取消")) {
                         stopRecording()
                     }
                     .controlSize(.small)
@@ -73,12 +75,12 @@ struct HotkeyRecorderView: View {
                     Button {
                         startRecording(target: .addingNew)
                     } label: {
-                        Label("Add Shortcut", systemImage: "plus")
+                        Label(s.t("Add Shortcut", "添加快捷键"), systemImage: "plus")
                     }
                     .controlSize(.small)
                 }
 
-                Menu("Add Preset") {
+                Menu(s.t("Add Preset", "添加预设")) {
                     ForEach(availablePresets, id: \.self) { preset in
                         Button(preset.displayName) {
                             stopRecording()
@@ -97,11 +99,17 @@ struct HotkeyRecorderView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else if bindings.contains(where: \.benefitsFromEventTap) && !accessibilityTrusted {
-                Text("Grant Accessibility permission so Gispr can capture and swallow combo and mouse shortcuts cleanly in all apps.")
+                Text(s.t(
+                    "Grant Accessibility permission so Gispr can capture and swallow combo and mouse shortcuts cleanly in all apps.",
+                    "请授予辅助功能权限，以便 Gispr 在所有应用中稳定捕获并拦截组合键和鼠标侧键。"
+                ))
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
-                Text("Bind as many shortcuts as you want. Supports single modifiers, key combos, F1–F20, Middle Click, side mouse buttons (4/5+), and modifier + Right Click.")
+                Text(s.t(
+                    "Bind as many shortcuts as you want. Supports single modifiers, key combos, F1-F20, Middle Click, side mouse buttons (4/5+), and modifier + Right Click.",
+                    "可同时绑定多个快捷键，支持修饰键、组合键、F1 至 F20、鼠标中键、侧键 (4/5+) 以及修饰键 + 右键。"
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -127,7 +135,7 @@ struct HotkeyRecorderView: View {
         switch recordingTarget {
         case .addingNew:
             if bindings.contains(captured) {
-                hintMessage = "\(captured.displayName) is already configured."
+                hintMessage = s.t("\(captured.displayName) is already configured.", "\(captured.displayName) 已经添加过了。")
                 stopRecording()
                 return
             }
@@ -209,7 +217,10 @@ struct HotkeyRecorderView: View {
                 applyCapturedBinding(.keyCombo(keyCode: event.keyCode, modifiers: primaryMods))
                 return nil
             }
-            hintMessage = "Add a modifier (⌥, ⌃, ⇧, ⌘), or press a modifier key, F-key, or mouse button."
+            hintMessage = s.t(
+                "Add a modifier (⌥, ⌃, ⇧, ⌘), or press a modifier key, F-key, or mouse button.",
+                "请搭配修饰键 (⌥、⌃、⇧、⌘)，或直接按修饰键、功能键或鼠标按键。"
+            )
             return nil
 
         case .otherMouseDown:
@@ -226,7 +237,10 @@ struct HotkeyRecorderView: View {
                 applyCapturedBinding(.mouseButton(buttonNumber: 1, modifiers: primaryMods))
                 return nil
             }
-            hintMessage = "Right Click requires a modifier (e.g. ⌥ + Right Click). Middle Click and side buttons work alone."
+            hintMessage = s.t(
+                "Right Click requires a modifier (e.g. ⌥ + Right Click). Middle Click and side buttons work alone.",
+                "右键需要搭配修饰键（如 ⌥ + 右键），中键和侧键可单独使用。"
+            )
             return nil
 
         default:

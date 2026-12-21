@@ -33,17 +33,21 @@ struct MeetingsView: View {
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
     private var meetingController: MeetingSessionController { container.meetingController }
     private var permissions: PermissionsManager { container.permissions }
+    private var s: AppStrings { AppStrings(language: container.controller.settings.appLanguage) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
-                Text("Meetings")
+                Text(s.destinationTitle(.meetings))
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
                 if !meetingController.meetings.isEmpty {
                     let totalDuration = meetingController.meetings.reduce(0) { $0 + $1.durationSeconds }
-                    Text("\(meetingController.meetings.count) recordings · \(MeetingRecord.formatDuration(totalDuration))")
+                    Text(s.t(
+                        "\(meetingController.meetings.count) recordings · \(MeetingRecord.formatDuration(totalDuration))",
+                        "\(meetingController.meetings.count) 条录音 · \(MeetingRecord.formatDuration(totalDuration))"
+                    ))
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(theme.textTertiary)
@@ -97,11 +101,12 @@ struct MeetingsView: View {
     private var meetingEngineSwitcher: some View {
         EngineModeSegmentedControl(
             selected: container.controller.settings.meetingEngineMode,
-            theme: theme
+            theme: theme,
+            language: container.controller.settings.appLanguage
         ) { mode in
             container.controller.updateSettings { $0.meetingEngineMode = mode }
         }
-        .help("Meetings engine (independent from Dictation)")
+        .help(s.t("Meetings engine (independent from Dictation)", "会议引擎（独立于听写）"))
     }
 
     private var activeSummaryModelShortLabel: String {
@@ -115,7 +120,7 @@ struct MeetingsView: View {
     private var activeMicrophoneName: String {
         guard let uid = container.controller.settings.preferredMicrophoneUID,
               let device = container.audioDevices.devices.first(where: { $0.id == uid }) else {
-            return "System Default"
+            return s.t("System Default", "系统默认")
         }
         return device.name
     }
@@ -134,7 +139,7 @@ struct MeetingsView: View {
                             Text(title)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(theme.textPrimary)
-                            Text("\(includeSystem ? "Mic + System Audio" : "Mic only") · \(activeMicrophoneName)")
+                            Text("\(includeSystem ? s.t("Mic + System Audio", "麦克风 + 系统音频") : s.t("Mic only", "仅麦克风")) · \(activeMicrophoneName)")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(theme.textSecondary)
                         }
@@ -143,7 +148,7 @@ struct MeetingsView: View {
                             .font(.system(size: 13, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(theme.textPrimary)
-                        Button("Cancel") {
+                        Button(s.t("Cancel", "取消")) {
                             Task { await meetingController.cancelMeeting() }
                         }
                         .font(.system(size: 12))
@@ -157,7 +162,7 @@ struct MeetingsView: View {
                         )
                         .buttonStyle(.plain)
 
-                        Button("Stop & Summarize") {
+                        Button(s.t("Stop & Summarize", "停止并总结")) {
                             Task {
                                 await meetingController.stopAndProcessMeeting()
                                 selectedMeetingID = meetingController.meetings.first?.id
@@ -173,9 +178,9 @@ struct MeetingsView: View {
                 }
 
                 HStack(spacing: 16) {
-                    levelMeter(label: "Mic", level: meetingController.micLevel, color: theme.textPrimary)
+                    levelMeter(label: s.t("Mic", "麦克风"), level: meetingController.micLevel, color: theme.textPrimary)
                     if includeSystem {
-                        levelMeter(label: "System", level: meetingController.systemAudioLevel, color: theme.localBadgeText)
+                        levelMeter(label: s.t("System", "系统"), level: meetingController.systemAudioLevel, color: theme.localBadgeText)
                     }
                 }
 
@@ -191,7 +196,7 @@ struct MeetingsView: View {
 
             case .idle, .failed:
                 HStack(spacing: 8) {
-                    TextField("Meeting title (optional)", text: $titleDraft)
+                    TextField(s.t("Meeting title (optional)", "会议标题（可选）"), text: $titleDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .foregroundStyle(theme.textPrimary)
@@ -205,7 +210,7 @@ struct MeetingsView: View {
 
                     Picker("", selection: Bindable(meetingController).selectedTemplate) {
                         ForEach(MeetingSummaryTemplate.allCases) { template in
-                            Text(template.displayName).tag(template)
+                            Text(s.meetingTemplateName(template)).tag(template)
                         }
                     }
                     .labelsHidden()
@@ -228,9 +233,9 @@ struct MeetingsView: View {
                         RoundedRectangle(cornerRadius: 7)
                             .strokeBorder(theme.border, lineWidth: 1)
                     )
-                    .help("Configured in Settings → Microphone")
+                    .help(s.t("Configured in Settings -> Microphone", "可在 设置 -> 麦克风 中修改"))
 
-                    Toggle("System Audio", isOn: Bindable(meetingController).captureSystemAudio)
+                    Toggle(s.t("System Audio", "系统音频"), isOn: Bindable(meetingController).captureSystemAudio)
                         .toggleStyle(.checkbox)
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textSecondary)
@@ -253,7 +258,7 @@ struct MeetingsView: View {
                             Circle()
                                 .fill(GisprTheme.accent)
                                 .frame(width: 7, height: 7)
-                            Text("Record Meeting")
+                            Text(s.t("Record Meeting", "开始录制会议"))
                                 .font(.system(size: 12.5, weight: .semibold))
                         }
                         .foregroundStyle(theme.pillText)
@@ -275,7 +280,10 @@ struct MeetingsView: View {
                         Image(systemName: "key.fill")
                             .foregroundStyle(theme.warningText)
                             .font(.system(size: 11))
-                        Text("Add a Gemini API key in Settings to transcribe and summarize meetings with Gemini.")
+                        Text(s.t(
+                            "Add a Gemini API key in Settings to transcribe and summarize meetings with Gemini.",
+                            "请在设置中添加 Gemini API Key，以便使用 Gemini 转写和总结会议。"
+                        ))
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.textSecondary)
                         Spacer()
@@ -287,11 +295,14 @@ struct MeetingsView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(theme.warningText)
                             .font(.system(size: 11))
-                        Text("Screen & System Audio permission needed to record remote participants.")
+                        Text(s.t(
+                            "Screen & System Audio permission needed to record remote participants.",
+                            "录制远端参会者需要屏幕与系统音频录制权限。"
+                        ))
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.textSecondary)
                         Spacer()
-                        Button("Grant") {
+                        Button(s.t("Grant", "授权")) {
                             permissions.requestScreenRecordingPermission()
                         }
                         .font(.system(size: 11.5, weight: .medium))
@@ -335,7 +346,7 @@ struct MeetingsView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.textTertiary)
-                TextField("Search meetings...", text: $searchText)
+                TextField(s.t("Search meetings...", "搜索会议..."), text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(theme.textPrimary)
@@ -368,7 +379,7 @@ struct MeetingsView: View {
                     Image(systemName: "waveform.and.person.filled")
                         .font(.title3)
                         .foregroundStyle(theme.textTertiary)
-                    Text(meetingController.meetings.isEmpty ? "No meetings yet" : "No matching meetings")
+                    Text(meetingController.meetings.isEmpty ? s.t("No meetings yet", "暂无会议记录") : s.t("No matching meetings", "没有匹配的会议"))
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textSecondary)
                 }
@@ -392,7 +403,7 @@ struct MeetingsView: View {
                                         Text(meeting.createdAt, style: .date)
                                         Text(MeetingRecord.formatDuration(meeting.durationSeconds))
                                             .monospacedDigit()
-                                        Text(meeting.summaryTemplate.displayName)
+                                        Text(s.meetingTemplateName(meeting.summaryTemplate))
                                             .font(.system(size: 9.5, weight: .semibold))
                                             .foregroundStyle(theme.textSecondary)
                                             .padding(.horizontal, 4)
@@ -467,7 +478,7 @@ struct MeetingsView: View {
                                         .foregroundStyle(theme.textTertiary)
                                 }
                                 .buttonStyle(.plain)
-                                .help("Rename meeting")
+                                .help(s.t("Rename meeting", "重命名会议"))
                             }
                         }
 
@@ -477,7 +488,7 @@ struct MeetingsView: View {
                                 .monospacedDigit()
                             Text(MeetingRecord.formatDuration(meeting.durationSeconds))
                                 .monospacedDigit()
-                            Text(meeting.captureSystemAudio ? "Mic + System" : "Mic only")
+                            Text(meeting.captureSystemAudio ? s.t("Mic + System", "麦克风 + 系统") : s.t("Mic only", "仅麦克风"))
                             if !meeting.microphoneName.isEmpty {
                                 Text(meeting.microphoneName)
                                     .lineLimit(1)
@@ -486,7 +497,7 @@ struct MeetingsView: View {
                                 Text(MeetingSummaryModelPreset.displayShortLabel(for: meeting.summaryModelID))
                                     .lineLimit(1)
                             }
-                            Text(meeting.status.label)
+                            Text(s.meetingStatusLabel(meeting.status))
                                 .foregroundStyle(statusColor(for: meeting.status))
                         }
                         .font(.system(size: 11))
@@ -495,15 +506,15 @@ struct MeetingsView: View {
 
                     Spacer()
 
-                    actionButton(label: didCopy ? "Copied" : "Copy", tint: didCopy ? theme.localBadgeText : theme.textSecondary) {
+                    actionButton(label: didCopy ? s.t("Copied", "已复制") : s.t("Copy", "复制"), tint: didCopy ? theme.localBadgeText : theme.textSecondary) {
                         copyMeeting(meeting)
                     }
 
-                    actionButton(label: "Export .md") {
+                    actionButton(label: s.t("Export .md", "导出 .md")) {
                         exportMarkdown(meeting)
                     }
 
-                    actionButton(label: "Audio") {
+                    actionButton(label: s.t("Audio", "音频")) {
                         revealAudioDirectory(for: meeting)
                     }
 
@@ -522,7 +533,7 @@ struct MeetingsView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("Delete meeting and saved audio")
+                    .help(s.t("Delete meeting and saved audio", "删除会议及已保存音频"))
                 }
 
                 if case .failed(let errorMessage) = meeting.status {
@@ -534,7 +545,7 @@ struct MeetingsView: View {
                             .foregroundStyle(theme.textPrimary)
                             .lineLimit(2)
                         Spacer()
-                        Button("Retry") {
+                        Button(s.t("Retry", "重试")) {
                             Task { await meetingController.retryProcessing(meetingID: meeting.id) }
                         }
                         .font(.system(size: 11.5, weight: .medium))
@@ -560,7 +571,7 @@ struct MeetingsView: View {
                             Button {
                                 detailTab = tab
                             } label: {
-                                Text(tab.rawValue)
+                                Text(detailTabLabel(tab))
                                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                                     .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
                                     .padding(.horizontal, 12)
@@ -628,7 +639,7 @@ struct MeetingsView: View {
                                     }
                                 }
                             } label: {
-                                Text("Model: \(activeSummaryModelShortLabel)")
+                                Text(s.t("Model: \(activeSummaryModelShortLabel)", "模型：\(activeSummaryModelShortLabel)"))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(theme.textSecondary)
                                     .padding(.horizontal, 8)
@@ -645,7 +656,7 @@ struct MeetingsView: View {
 
                             Menu {
                                 ForEach(MeetingSummaryTemplate.allCases) { template in
-                                    Button(template.displayName) {
+                                    Button(s.meetingTemplateName(template)) {
                                         Task {
                                             await meetingController.regenerateSummary(
                                                 meetingID: meeting.id,
@@ -655,7 +666,10 @@ struct MeetingsView: View {
                                     }
                                 }
                             } label: {
-                                Text("Template: \(meeting.summaryTemplate.displayName)")
+                                Text(s.t(
+                                    "Template: \(s.meetingTemplateName(meeting.summaryTemplate))",
+                                    "模板：\(s.meetingTemplateName(meeting.summaryTemplate))"
+                                ))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(theme.textSecondary)
                                     .padding(.horizontal, 8)
@@ -670,7 +684,7 @@ struct MeetingsView: View {
                             .fixedSize()
                             .disabled(meetingController.isRecording || meetingController.isProcessing)
 
-                            actionButton(label: "Regenerate") {
+                            actionButton(label: s.t("Regenerate", "重新生成")) {
                                 Task {
                                     await meetingController.regenerateSummary(
                                         meetingID: meeting.id,
@@ -695,10 +709,13 @@ struct MeetingsView: View {
                 Image(systemName: "doc.text")
                     .font(.title2)
                     .foregroundStyle(theme.textTertiary)
-                Text("Select a meeting")
+                Text(s.t("Select a meeting", "选择一条会议"))
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
-                Text("Record a meeting above to capture system audio and microphone with speaker labels and structured notes.")
+                Text(s.t(
+                    "Record a meeting above to capture system audio and microphone with speaker labels and structured notes.",
+                    "在上方开始录制会议，自动采集麦克风和系统音频，生成说话人转写与结构化纪要。"
+                ))
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -715,7 +732,7 @@ struct MeetingsView: View {
         case .summary:
             ScrollView {
                 if meeting.summaryMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("No summary generated yet.")
+                    Text(s.t("No summary generated yet.", "尚未生成总结。"))
                         .font(.system(size: 13))
                         .foregroundStyle(theme.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -724,6 +741,7 @@ struct MeetingsView: View {
                     MeetingMarkdownView(
                         markdown: meeting.summaryMarkdown,
                         theme: theme,
+                        language: container.controller.settings.appLanguage,
                         onToggleTask: { taskIndex in
                             meetingController.toggleSummaryTask(meetingID: meeting.id, taskIndex: taskIndex)
                         }
@@ -735,7 +753,7 @@ struct MeetingsView: View {
         case .transcript:
             ScrollView {
                 if meeting.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("No transcript yet.")
+                    Text(s.t("No transcript yet.", "暂无转写内容。"))
                         .font(.system(size: 13))
                         .foregroundStyle(theme.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -760,10 +778,10 @@ struct MeetingsView: View {
                 ScrollView {
                     if meeting.qaEntries.isEmpty && !hasPendingTurn {
                         VStack(spacing: 6) {
-                            Text("Ask anything about \"\(meeting.title)\"")
+                            Text(s.t("Ask anything about \"\(meeting.title)\"", "围绕「\(meeting.title)」提问"))
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(theme.textPrimary)
-                            Text("Answers are grounded strictly in this meeting's transcript.")
+                            Text(s.t("Answers are grounded strictly in this meeting's transcript.", "回答严格基于本场会议的转写内容。"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(theme.textSecondary)
                         }
@@ -779,6 +797,7 @@ struct MeetingsView: View {
                                         MeetingMarkdownView(
                                             markdown: entry.answer,
                                             theme: theme,
+                                            language: container.controller.settings.appLanguage,
                                             maxWidth: nil
                                         )
 
@@ -793,7 +812,7 @@ struct MeetingsView: View {
                                                     .foregroundStyle(theme.textTertiary)
                                             }
                                             Spacer()
-                                            Button(copiedQAID == entry.id ? "Copied" : "Copy") {
+                                            Button(copiedQAID == entry.id ? s.t("Copied", "已复制") : s.t("Copy", "复制")) {
                                                 NSPasteboard.general.clearContents()
                                                 NSPasteboard.general.setString(entry.answer, forType: .string)
                                                 copiedQAID = entry.id
@@ -825,7 +844,7 @@ struct MeetingsView: View {
                                             HStack(spacing: 8) {
                                                 ProgressView()
                                                     .controlSize(.small)
-                                                Text("Thinking...")
+                                                Text(s.t("Thinking...", "思考中..."))
                                                     .font(.system(size: 12.5))
                                                     .foregroundStyle(theme.textSecondary)
                                             }
@@ -833,9 +852,10 @@ struct MeetingsView: View {
                                             MeetingMarkdownView(
                                                 markdown: meetingController.streamingAskAnswer,
                                                 theme: theme,
+                                                language: container.controller.settings.appLanguage,
                                                 maxWidth: nil
                                             )
-                                            Text("Streaming...")
+                                            Text(s.t("Streaming...", "输出中..."))
                                                 .font(.system(size: 10.5))
                                                 .foregroundStyle(theme.textTertiary)
                                         }
@@ -882,11 +902,7 @@ struct MeetingsView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach([
-                        "列出所有 Action Items",
-                        "有哪些未决风险或待确认问题？",
-                        "写一段发 Slack 的总结"
-                    ], id: \.self) { prompt in
+                    ForEach(s.askQuickPrompts, id: \.self) { prompt in
                         Button(prompt) {
                             submitQuestion(prompt, for: meeting)
                         }
@@ -906,7 +922,7 @@ struct MeetingsView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Ask about decisions, owners, deadlines...", text: $askQuestionDraft)
+                TextField(s.t("Ask about decisions, owners, deadlines...", "询问决策、负责人、截止时间..."), text: $askQuestionDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textPrimary)
@@ -931,7 +947,7 @@ struct MeetingsView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                     } else {
-                        Text("Ask")
+                        Text(s.t("Ask", "提问"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(theme.pillText)
                             .padding(.horizontal, 14)
@@ -1022,12 +1038,20 @@ struct MeetingsView: View {
         }
     }
 
+    private func detailTabLabel(_ tab: DetailTab) -> String {
+        switch tab {
+        case .summary: s.t("Summary", "总结")
+        case .transcript: s.t("Transcript", "转写")
+        case .ask: s.t("Ask", "问答")
+        }
+    }
+
     private func processingLabel(_ stage: MeetingProcessingStage) -> String {
         switch stage {
         case .transcribing(let index, let total):
-            "Transcribing chunk \(index) of \(total)..."
+            s.t("Transcribing chunk \(index) of \(total)...", "正在转写第 \(index) / \(total) 段音频...")
         case .summarizing:
-            "Generating Markdown summary..."
+            s.t("Generating Markdown summary...", "正在生成 Markdown 总结...")
         }
     }
 

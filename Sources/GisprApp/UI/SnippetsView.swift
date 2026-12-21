@@ -9,28 +9,32 @@ struct SnippetsView: View {
     @State private var replacementDraft = ""
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Snippets")
+                Text(s.destinationTitle(.snippets))
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
                 Spacer()
 
-                Text("\(controller.settings.snippets.count) rules")
+                Text(s.t("\(controller.settings.snippets.count) rules", "\(controller.settings.snippets.count) 条规则"))
                     .font(.system(size: 12, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(theme.textTertiary)
             }
 
-            Text("Automatically replace recurring misrecognitions or expand short spoken phrases across both Gemini and Local engines.")
+            Text(s.t(
+                "Automatically replace recurring misrecognitions or expand short spoken phrases across both Gemini and Local engines.",
+                "在 Gemini 和本地引擎中自动替换高频误识别词，或展开常用口语短语。"
+            ))
                 .font(.system(size: 13))
                 .foregroundStyle(theme.textSecondary)
 
             HStack(spacing: 8) {
-                TextField("When I say...", text: $triggerDraft)
+                TextField(s.t("When I say...", "当我说到..."), text: $triggerDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
@@ -50,7 +54,7 @@ struct SnippetsView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.textTertiary)
 
-                TextField("Replace with...", text: $replacementDraft)
+                TextField(s.t("Replace with...", "替换为..."), text: $replacementDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
@@ -65,7 +69,7 @@ struct SnippetsView: View {
                         addSnippet()
                     }
 
-                Button("Add") {
+                Button(s.t("Add", "添加")) {
                     addSnippet()
                 }
                 .font(.system(size: 12.5, weight: .semibold))
@@ -86,10 +90,13 @@ struct SnippetsView: View {
                     Image(systemName: "arrow.left.arrow.right")
                         .font(.title2)
                         .foregroundStyle(theme.textTertiary)
-                    Text("No snippets yet")
+                    Text(s.t("No snippets yet", "暂无替换规则"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Examples: \"出发\" → \"触发\" for recurring fixes, or \"my email\" → \"you@example.com\" for instant expansion.")
+                    Text(s.t(
+                        "Examples: \"teh\" -> \"the\" for recurring fixes, or \"my email\" -> \"you@example.com\" for instant expansion.",
+                        "例如：把误识别的 \"出发\" 替换为 \"触发\"，或把 \"my email\" 展开为 \"you@example.com\"。"
+                    ))
                         .font(.system(size: 12.5))
                         .foregroundStyle(theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -149,7 +156,7 @@ struct SnippetsView: View {
                     .foregroundStyle(theme.textTertiary)
             }
             .buttonStyle(.plain)
-            .help("Delete snippet")
+            .help(s.t("Delete snippet", "删除规则"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)

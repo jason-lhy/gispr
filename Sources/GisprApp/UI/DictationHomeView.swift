@@ -19,6 +19,7 @@ struct DictationHomeView: View {
     }
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -54,7 +55,7 @@ struct DictationHomeView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text("Dictation")
+            Text(s.t("Dictation", "听写"))
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(theme.textPrimary)
 
@@ -73,31 +74,35 @@ struct DictationHomeView: View {
 
             EngineModeSegmentedControl(
                 selected: controller.settings.engineMode,
-                theme: theme
+                theme: theme,
+                language: controller.settings.appLanguage
             ) { mode in
                 controller.setEngineMode(mode)
             }
-            .help("Dictation engine (independent from Meetings)")
+            .help(s.t("Dictation engine (independent from Meetings)", "听写引擎（独立于会议）"))
         }
     }
 
     private var historyMetaBar: some View {
         HStack(spacing: 12) {
-            Text("\(controller.history.count) notes · \(totalCharacterCount) chars")
+            Text(s.t(
+                "\(controller.history.count) notes · \(totalCharacterCount) chars",
+                "\(controller.history.count) 条记录 · \(totalCharacterCount) 字"
+            ))
                 .font(.system(size: 11.5))
                 .monospacedDigit()
                 .foregroundStyle(theme.textTertiary)
 
             Spacer()
 
-            Button("Re-paste last") {
+            Button(s.t("Re-paste last", "重新粘贴上一条")) {
                 controller.repasteLastDictation()
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(theme.textSecondary)
             .buttonStyle(.plain)
 
-            Button("Clear all") {
+            Button(s.t("Clear all", "清空")) {
                 controller.clearHistory()
             }
             .font(.system(size: 12))
@@ -116,7 +121,7 @@ struct DictationHomeView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
                     .foregroundStyle(theme.textTertiary)
-                TextField("Search dictations...", text: $searchText)
+                TextField(s.t("Search dictations...", "搜索听写记录..."), text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textPrimary)
@@ -145,7 +150,7 @@ struct DictationHomeView: View {
                     Button {
                         filter = item
                     } label: {
-                        Text(item.rawValue)
+                        Text(filterLabel(item))
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
                             .padding(.horizontal, 10)
@@ -171,7 +176,7 @@ struct DictationHomeView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(theme.warningText)
             VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: "Unsent recording (%.1fs)", failed.clip.durationSeconds))
+                Text(String(format: s.t("Unsent recording (%.1fs)", "未发送录音 (%.1fs)"), failed.clip.durationSeconds))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
                 Text(failed.errorMessage)
@@ -180,7 +185,7 @@ struct DictationHomeView: View {
                     .lineLimit(2)
             }
             Spacer()
-            Button("Retry") {
+            Button(s.t("Retry", "重试")) {
                 controller.retryLastFailedDictation()
             }
             .font(.system(size: 12, weight: .medium))
@@ -190,7 +195,7 @@ struct DictationHomeView: View {
             .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
             .buttonStyle(.plain)
 
-            Button("Dismiss") {
+            Button(s.t("Dismiss", "忽略")) {
                 controller.dismissFailedDictation()
             }
             .font(.system(size: 12))
@@ -213,10 +218,13 @@ struct DictationHomeView: View {
             VStack(spacing: 12) {
                 Spacer()
                 StudioPillLogoMark()
-                Text("Ready to dictate")
+                Text(s.t("Ready to dictate", "准备就绪，开始听写"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
-                Text("Hold \(controller.settings.hotkeysSummary) to dictate, double-tap for hands-free, or press Record below.")
+                Text(s.t(
+                    "Hold \(controller.settings.hotkeysSummary) to dictate, double-tap for hands-free, or press Record below.",
+                    "按住 \(controller.settings.hotkeysSummary) 说话，双击进入免提模式，或点击下方开始录音。"
+                ))
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -228,10 +236,10 @@ struct DictationHomeView: View {
         } else if entries.isEmpty {
             VStack(spacing: 8) {
                 Spacer()
-                Text("No matching dictations")
+                Text(s.t("No matching dictations", "没有匹配的听写记录"))
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
-                Text("Try clearing your search or switching the engine filter.")
+                Text(s.t("Try clearing your search or switching the engine filter.", "尝试清空搜索关键词或切换引擎筛选。"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textSecondary)
                 Spacer()
@@ -270,7 +278,7 @@ struct DictationHomeView: View {
                     .monospacedDigit()
                     .foregroundStyle(theme.textTertiary)
 
-                Text(isLocal ? "Local" : "Gemini")
+                Text(isLocal ? s.t("Local", "本地") : "Gemini")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(isLocal ? theme.localBadgeText : theme.geminiBadgeText)
                     .padding(.horizontal, 7)
@@ -298,7 +306,7 @@ struct DictationHomeView: View {
                     HStack(spacing: 4) {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 10.5))
-                        Text(isCopied ? "Copied" : "Copy")
+                        Text(isCopied ? s.t("Copied", "已复制") : s.t("Copy", "复制"))
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(isCopied ? theme.localBadgeText : theme.textSecondary)
@@ -313,7 +321,7 @@ struct DictationHomeView: View {
                         .foregroundStyle(theme.textTertiary)
                 }
                 .buttonStyle(.plain)
-                .help("Delete entry")
+                .help(s.t("Delete entry", "删除记录"))
             }
         }
         .padding(14)
@@ -350,7 +358,7 @@ struct DictationHomeView: View {
                     Button {
                         controller.stopFromUI()
                     } label: {
-                        Text("Stop")
+                        Text(s.t("Stop", "停止"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
@@ -369,7 +377,7 @@ struct DictationHomeView: View {
                             .background(theme.pillText.opacity(0.14), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Cancel (Esc)")
+                    .help(s.t("Cancel (Esc)", "取消 (Esc)"))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -385,7 +393,7 @@ struct DictationHomeView: View {
                 ProgressView()
                     .controlSize(.small)
                     .tint(theme.pillText)
-                Text("Transcribing...")
+                Text(s.t("Transcribing...", "转写中..."))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(theme.pillText)
             }
@@ -402,7 +410,7 @@ struct DictationHomeView: View {
                 ProgressView()
                     .controlSize(.small)
                     .tint(theme.pillText)
-                Text("Pasting...")
+                Text(s.t("Pasting...", "粘贴中..."))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(theme.pillText)
             }
@@ -422,7 +430,7 @@ struct DictationHomeView: View {
                     Circle()
                         .fill(GisprTheme.accent)
                         .frame(width: 8, height: 8)
-                    Text("Record")
+                    Text(s.t("Record", "录音"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.pillText)
                     if let primary = controller.settings.hotkeys.first {
@@ -465,6 +473,14 @@ struct DictationHomeView: View {
             if copiedEntryID == entry.id {
                 copiedEntryID = nil
             }
+        }
+    }
+
+    private func filterLabel(_ filter: HistoryFilter) -> String {
+        switch filter {
+        case .all: s.t("All", "全部")
+        case .gemini: "Gemini"
+        case .local: s.t("Local", "本地")
         }
     }
 

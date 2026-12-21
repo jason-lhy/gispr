@@ -9,28 +9,35 @@ struct VocabularyView: View {
     @State private var vocabularyText = ""
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Vocabulary")
+                Text(s.destinationTitle(.vocabulary))
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
                 Spacer()
 
-                Text("\(controller.settings.normalizedVocabulary.count) / 1000 terms")
+                Text(s.t(
+                    "\(controller.settings.normalizedVocabulary.count) / 1000 terms",
+                    "\(controller.settings.normalizedVocabulary.count) / 1000 个词条"
+                ))
                     .font(.system(size: 12, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(theme.textTertiary)
             }
 
-            Text("Custom terms, product names, and acronyms improve recognition accuracy during dictation. Enter one term per line.")
+            Text(s.t(
+                "Custom terms, product names, and acronyms improve recognition accuracy during dictation. Enter one term per line.",
+                "自定义术语、产品名和缩写可提高听写识别准确率。每行输入一个词条。"
+            ))
                 .font(.system(size: 13))
                 .foregroundStyle(theme.textSecondary)
 
             HStack(spacing: 8) {
-                TextField("Add a term (e.g. Gispr, WhisperKit)...", text: $newTerm)
+                TextField(s.t("Add a term (e.g. Gispr, WhisperKit)...", "添加词条（如 Gispr、WhisperKit）..."), text: $newTerm)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
@@ -45,7 +52,7 @@ struct VocabularyView: View {
                         addSingleTerm()
                     }
 
-                Button("Add") {
+                Button(s.t("Add", "添加")) {
                     addSingleTerm()
                 }
                 .font(.system(size: 12.5, weight: .semibold))
@@ -62,12 +69,12 @@ struct VocabularyView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("All terms")
+                    Text(s.t("All terms", "全部词条"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(theme.textSecondary)
                     Spacer()
                     if !controller.settings.normalizedVocabulary.isEmpty {
-                        Button("Clear all") {
+                        Button(s.t("Clear all", "清空")) {
                             vocabularyText = ""
                             saveTerms(from: "")
                         }

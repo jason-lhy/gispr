@@ -162,16 +162,18 @@ struct KeycapPill: View {
 struct EngineModeSegmentedControl: View {
     let selected: TranscriptionEngineMode
     let theme: GisprTheme
+    var language: AppLanguage = .english
     let onSelect: (TranscriptionEngineMode) -> Void
 
     var body: some View {
+        let s = AppStrings(language: language)
         HStack(spacing: 2) {
             ForEach(TranscriptionEngineMode.allCases) { mode in
                 let isSelected = selected == mode
                 Button {
                     onSelect(mode)
                 } label: {
-                    Text(mode.shortLabel)
+                    Text(s.engineShortLabel(mode))
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
                         .padding(.horizontal, 10)

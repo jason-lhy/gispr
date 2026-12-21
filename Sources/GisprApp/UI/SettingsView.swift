@@ -23,11 +23,12 @@ struct SettingsView: View {
     @State private var meetingSummaryCustomModelDraft = ""
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Settings")
+                Text(s.destinationTitle(.settings))
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
@@ -62,25 +63,35 @@ struct SettingsView: View {
     }
 
     private var shortcutsAndBehaviorSection: some View {
-        settingsCard(title: "Shortcuts & Dictation") {
+        settingsCard(title: s.t("Shortcuts & Dictation", "快捷键与听写")) {
             VStack(alignment: .leading, spacing: 14) {
+                Picker(s.t("Language", "界面语言"), selection: appLanguageBinding) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
+                }
+                .font(.system(size: 13))
+
+                sectionDivider
+
                 HotkeyRecorderView(
                     bindings: hotkeysBinding,
                     accessibilityTrusted: permissions.accessibilityTrusted,
+                    language: controller.settings.appLanguage,
                     onRecordingStateChanged: { container.setHotkeyRecordingSuspended($0) }
                 )
 
                 sectionDivider
 
                 HStack(spacing: 8) {
-                    Picker("Microphone", selection: preferredMicrophoneBinding) {
-                        Text("System Default").tag(Optional<String>.none)
+                    Picker(s.t("Microphone", "麦克风"), selection: preferredMicrophoneBinding) {
+                        Text(s.t("System Default", "系统默认")).tag(Optional<String>.none)
                         ForEach(audioDevices.devices) { device in
                             Text(device.name).tag(Optional(device.id))
                         }
                         if let savedUID = controller.settings.preferredMicrophoneUID,
                            !audioDevices.devices.contains(where: { $0.id == savedUID }) {
-                            Text("Disconnected microphone").tag(Optional(savedUID))
+                            Text(s.t("Disconnected microphone", "已断开的麦克风")).tag(Optional(savedUID))
                         }
                     }
                     .font(.system(size: 13))
@@ -99,44 +110,44 @@ struct SettingsView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("Refresh input devices")
+                    .help(s.t("Refresh input devices", "刷新输入设备"))
                 }
 
                 sectionDivider
 
-                Toggle("Pause system media during dictation", isOn: pauseMediaBinding)
+                Toggle(s.t("Pause system media during dictation", "听写时自动暂停系统媒体播放"), isOn: pauseMediaBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Play subtle sound cues", isOn: playSoundCuesBinding)
+                Toggle(s.t("Play subtle sound cues", "播放轻柔提示音"), isOn: playSoundCuesBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Add space between Chinese and English", isOn: autoSpaceBinding)
+                Toggle(s.t("Add space between Chinese and English", "自动在中英文之间添加空格"), isOn: autoSpaceBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Remove trailing period on short dictations", isOn: stripTrailingPeriodBinding)
+                Toggle(s.t("Remove trailing period on short dictations", "短句听写去掉末尾句号"), isOn: stripTrailingPeriodBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Adapt tone & punctuation to active app", isOn: adaptStyleBinding)
+                Toggle(s.t("Adapt tone & punctuation to active app", "根据当前应用调整语气和标点"), isOn: adaptStyleBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Polish local transcripts with Gemini Flash-Lite", isOn: polishLocalBinding)
+                Toggle(s.t("Polish local transcripts with Gemini Flash-Lite", "用 Gemini Flash-Lite 润色本地转写"), isOn: polishLocalBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Voice-edit selected text (Command Mode)", isOn: commandModeBinding)
+                Toggle(s.t("Voice-edit selected text (Command Mode)", "语音编辑选中文字（指令模式）"), isOn: commandModeBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Restore original clipboard after auto-paste", isOn: restoreClipboardBinding)
+                Toggle(s.t("Restore original clipboard after auto-paste", "自动粘贴后恢复原剪贴板"), isOn: restoreClipboardBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
-                Toggle("Launch Gispr at login", isOn: launchAtLoginBinding)
+                Toggle(s.t("Launch Gispr at login", "登录时自动启动 Gispr"), isOn: launchAtLoginBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
@@ -146,7 +157,7 @@ struct SettingsView: View {
                         .foregroundStyle(theme.textSecondary)
                 }
                 if launchAtLogin.requiresApproval {
-                    Button("Open Login Items") {
+                    Button(s.t("Open Login Items", "打开登录项设置")) {
                         launchAtLogin.openLoginItemsSettings()
                     }
                     .controlSize(.small)
@@ -156,14 +167,14 @@ struct SettingsView: View {
     }
 
     private var geminiSection: some View {
-        settingsCard(title: "Gemini API & Dictation") {
+        settingsCard(title: s.t("Gemini API & Dictation", "Gemini API 与听写")) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("API Key")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(theme.textSecondary)
 
-                    SecureField("Paste Gemini API key", text: $apiKeyDraft)
+                    SecureField(s.t("Paste Gemini API key", "粘贴 Gemini API Key"), text: $apiKeyDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(theme.textPrimary)
@@ -176,7 +187,7 @@ struct SettingsView: View {
                         )
 
                     HStack(spacing: 8) {
-                        Button("Save to Keychain") {
+                        Button(s.t("Save to Keychain", "保存到钥匙串")) {
                             saveAPIKey()
                         }
                         .font(.system(size: 12, weight: .medium))
@@ -186,7 +197,7 @@ struct SettingsView: View {
                         .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
                         .buttonStyle(.plain)
 
-                        Button("Clear") {
+                        Button(s.t("Clear", "清除")) {
                             clearAPIKey()
                         }
                         .font(.system(size: 12))
@@ -217,19 +228,19 @@ struct SettingsView: View {
                 sectionDivider
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Picker("Dictation model", selection: modelPresetBinding) {
+                    Picker(s.t("Dictation model", "听写模型"), selection: modelPresetBinding) {
                         ForEach(GeminiModelPreset.allCases) { preset in
-                            Text(preset.displayName).tag(preset)
+                            Text(s.geminiModelDisplayName(preset)).tag(preset)
                         }
                     }
                     .font(.system(size: 13))
 
-                    Text(controller.settings.modelPreset.subtitle)
+                    Text(s.geminiModelSubtitle(controller.settings.modelPreset))
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.textSecondary)
 
                     if controller.settings.modelPreset == .custom {
-                        TextField("Model ID (e.g. gemini-3.5-flash-lite)", text: $customModelDraft)
+                        TextField(s.t("Model ID (e.g. gemini-3.5-flash-lite)", "模型 ID（如 gemini-3.5-flash-lite）"), text: $customModelDraft)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5, design: .monospaced))
                             .foregroundStyle(theme.textPrimary)
@@ -248,7 +259,7 @@ struct SettingsView: View {
                     }
 
                     HStack(spacing: 8) {
-                        Button(isTestingConnection ? "Testing..." : "Test connection") {
+                        Button(isTestingConnection ? s.t("Testing...", "测试中...") : s.t("Test connection", "测试连接")) {
                             Task { await runConnectionTest() }
                         }
                         .font(.system(size: 12, weight: .medium))
@@ -280,17 +291,17 @@ struct SettingsView: View {
     }
 
     private var meetingsSection: some View {
-        settingsCard(title: "Meetings Engine & Models") {
+        settingsCard(title: s.t("Meetings Engine & Models", "会议引擎与模型")) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Picker("Meetings engine", selection: meetingEngineModeBinding) {
+                    Picker(s.t("Meetings engine", "会议引擎"), selection: meetingEngineModeBinding) {
                         ForEach(TranscriptionEngineMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+                            Text(s.engineDisplayName(mode)).tag(mode)
                         }
                     }
                     .font(.system(size: 13))
 
-                    Text(controller.settings.meetingEngineMode.subtitle)
+                    Text(s.engineSubtitle(controller.settings.meetingEngineMode))
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.textSecondary)
                 }
@@ -299,19 +310,19 @@ struct SettingsView: View {
                     sectionDivider
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Picker("Transcription model", selection: meetingModelPresetBinding) {
+                        Picker(s.t("Transcription model", "转写模型"), selection: meetingModelPresetBinding) {
                             ForEach(GeminiModelPreset.allCases) { preset in
-                                Text(preset.displayName).tag(preset)
+                                Text(s.geminiModelDisplayName(preset)).tag(preset)
                             }
                         }
                         .font(.system(size: 13))
 
-                        Text(controller.settings.meetingModelPreset.subtitle)
+                        Text(s.geminiModelSubtitle(controller.settings.meetingModelPreset))
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.textSecondary)
 
                         if controller.settings.meetingModelPreset == .custom {
-                            TextField("Model ID (e.g. gemini-3.5-flash)", text: $meetingCustomModelDraft)
+                            TextField(s.t("Model ID (e.g. gemini-3.5-flash)", "模型 ID（如 gemini-3.5-flash）"), text: $meetingCustomModelDraft)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .foregroundStyle(theme.textPrimary)
@@ -331,19 +342,19 @@ struct SettingsView: View {
                     sectionDivider
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Picker("Summary model", selection: meetingSummaryModelPresetBinding) {
+                        Picker(s.t("Summary model", "总结模型"), selection: meetingSummaryModelPresetBinding) {
                             ForEach(MeetingSummaryModelPreset.allCases) { preset in
-                                Text(preset.displayName).tag(preset)
+                                Text(s.summaryModelDisplayName(preset)).tag(preset)
                             }
                         }
                         .font(.system(size: 13))
 
-                        Text(controller.settings.meetingSummaryModelPreset.subtitle)
+                        Text(s.summaryModelSubtitle(controller.settings.meetingSummaryModelPreset))
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.textSecondary)
 
                         if controller.settings.meetingSummaryModelPreset == .custom {
-                            TextField("Model ID (e.g. gemini-4-carbon)", text: $meetingSummaryCustomModelDraft)
+                            TextField(s.t("Model ID (e.g. gemini-4-carbon)", "模型 ID（如 gemini-4-carbon）"), text: $meetingSummaryCustomModelDraft)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .foregroundStyle(theme.textPrimary)
@@ -360,7 +371,10 @@ struct SettingsView: View {
                         }
                     }
                 } else {
-                    Text("Meetings transcribes offline using the selected Local WhisperKit model and skips automatic summaries. You can still click Regenerate with a Gemini API key.")
+                    Text(s.t(
+                        "Meetings transcribes offline using the selected Local WhisperKit model and skips automatic summaries. You can still click Regenerate with a Gemini API key.",
+                        "会议将使用所选本地 WhisperKit 模型离线转写并跳过自动总结；配置 Gemini API Key 后仍可手动点击重新生成。"
+                    ))
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.textSecondary)
                 }
@@ -369,16 +383,16 @@ struct SettingsView: View {
     }
 
     private var localModelSection: some View {
-        settingsCard(title: "Local Model (WhisperKit)") {
+        settingsCard(title: s.t("Local Model (WhisperKit)", "本地模型 (WhisperKit)")) {
             VStack(alignment: .leading, spacing: 10) {
-                Picker("Model", selection: localModelPresetBinding) {
+                Picker(s.t("Model", "模型"), selection: localModelPresetBinding) {
                     ForEach(LocalWhisperModelPreset.allCases) { preset in
-                        Text(preset.displayName).tag(preset)
+                        Text(s.localModelDisplayName(preset)).tag(preset)
                     }
                 }
                 .font(.system(size: 13))
 
-                Text(controller.settings.localModelPreset.subtitle)
+                Text(s.localModelSubtitle(controller.settings.localModelPreset))
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textSecondary)
 
@@ -398,12 +412,12 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 5) {
                 ProgressView(value: progress)
                 HStack {
-                    Text(String(format: "Downloading %.0f%%...", progress * 100))
+                    Text(String(format: s.t("Downloading %.0f%%...", "正在下载 %.0f%%..."), progress * 100))
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(theme.textSecondary)
                     Spacer()
-                    Button("Cancel") {
+                    Button(s.t("Cancel", "取消")) {
                         localModels.cancelActiveOperation()
                     }
                     .controlSize(.small)
@@ -416,16 +430,16 @@ struct SettingsView: View {
                     ProgressView()
                         .controlSize(.small)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Loading model (\(elapsed)s)...")
+                        Text(s.t("Loading model (\(elapsed)s)...", "正在加载模型 (\(elapsed)s)..."))
                             .font(.system(size: 12))
                             .monospacedDigit()
                             .foregroundStyle(theme.textPrimary)
-                        Text("First load optimizes for GPU (~20s); cached loads take ~1–2s.")
+                        Text(s.t("First load optimizes for GPU (~20s); cached loads take ~1-2s.", "首次加载需优化 GPU（约 20 秒），之后缓存加载约 1 至 2 秒。"))
                             .font(.system(size: 11))
                             .foregroundStyle(theme.textSecondary)
                     }
                     Spacer()
-                    Button("Cancel") {
+                    Button(s.t("Cancel", "取消")) {
                         localModels.cancelActiveOperation()
                     }
                     .controlSize(.small)
@@ -440,7 +454,7 @@ struct SettingsView: View {
 
             HStack(spacing: 8) {
                 if !downloaded {
-                    Button("Download & Load") {
+                    Button(s.t("Download & Load", "下载并加载")) {
                         Task { await localModels.downloadAndLoad(variant: variant) }
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -451,7 +465,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .disabled(localModels.isBusy)
                 } else if !loaded {
-                    Button("Load into RAM") {
+                    Button(s.t("Load into RAM", "加载到内存")) {
                         Task { await localModels.loadSelected(variant: variant) }
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -462,7 +476,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .disabled(localModels.isBusy)
                 } else {
-                    Button("Unload RAM") {
+                    Button(s.t("Unload RAM", "释放内存")) {
                         Task { await localModels.unloadModel() }
                     }
                     .font(.system(size: 12))
@@ -479,7 +493,7 @@ struct SettingsView: View {
                 }
 
                 if downloaded {
-                    Button("Delete") {
+                    Button(s.t("Delete", "删除")) {
                         Task { await localModels.deleteModel(variant: variant) }
                     }
                     .font(.system(size: 12))
@@ -501,13 +515,13 @@ struct SettingsView: View {
     }
 
     private var permissionsSection: some View {
-        settingsCard(title: "Permissions") {
+        settingsCard(title: s.t("Permissions", "系统权限")) {
             VStack(alignment: .leading, spacing: 12) {
                 permissionRow(
-                    title: "Microphone",
-                    description: "Needed to record voice for dictation.",
+                    title: s.t("Microphone", "麦克风"),
+                    description: s.t("Needed to record voice for dictation.", "听写录音需要麦克风权限。"),
                     granted: permissions.microphoneAuthorized,
-                    grantTitle: "Request Access",
+                    grantTitle: s.t("Request Access", "请求权限"),
                     grantAction: {
                         Task { _ = await permissions.requestMicrophonePermission() }
                     },
@@ -519,10 +533,10 @@ struct SettingsView: View {
                 sectionDivider
 
                 permissionRow(
-                    title: "Accessibility",
-                    description: "Needed to auto-paste into the active app and monitor global keys reliably.",
+                    title: s.t("Accessibility", "辅助功能"),
+                    description: s.t("Needed to auto-paste into the active app and monitor global keys reliably.", "自动粘贴和稳定监听全局快捷键需要辅助功能权限。"),
                     granted: permissions.accessibilityTrusted,
-                    grantTitle: "Grant Access",
+                    grantTitle: s.t("Grant Access", "授权"),
                     grantAction: {
                         permissions.promptAccessibilityPermission()
                     },
@@ -534,10 +548,10 @@ struct SettingsView: View {
                 sectionDivider
 
                 permissionRow(
-                    title: "Screen & System Audio Recording",
-                    description: "Needed in Meetings to capture remote participants via ScreenCaptureKit.",
+                    title: s.t("Screen & System Audio Recording", "屏幕与系统音频录制"),
+                    description: s.t("Needed in Meetings to capture remote participants via ScreenCaptureKit.", "会议录制远端参会者声音需要 ScreenCaptureKit 权限。"),
                     granted: permissions.screenRecordingAuthorized,
-                    grantTitle: "Grant Access",
+                    grantTitle: s.t("Grant Access", "授权"),
                     grantAction: {
                         permissions.requestScreenRecordingPermission()
                     },
@@ -548,7 +562,7 @@ struct SettingsView: View {
 
                 HStack {
                     Spacer()
-                    Button("Refresh status") {
+                    Button(s.t("Refresh status", "刷新状态")) {
                         container.refreshPermissionsAndHotkeys()
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -620,7 +634,7 @@ struct SettingsView: View {
                     .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
                     .buttonStyle(.plain)
             }
-            Button("Open Settings", action: settingsAction)
+            Button(s.t("Open Settings", "打开系统设置"), action: settingsAction)
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 9)
@@ -635,9 +649,9 @@ struct SettingsView: View {
     }
 
     private func localModelBadgeText(downloaded: Bool, loaded: Bool) -> String {
-        if loaded { return "Loaded" }
-        if downloaded { return "Downloaded" }
-        return "Not downloaded"
+        if loaded { return s.t("Loaded", "已加载") }
+        if downloaded { return s.t("Downloaded", "已下载") }
+        return s.t("Not downloaded", "未下载")
     }
 
     private func settingBinding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
@@ -649,6 +663,7 @@ struct SettingsView: View {
         )
     }
 
+    private var appLanguageBinding: Binding<AppLanguage> { settingBinding(\.appLanguage) }
     private var localModelPresetBinding: Binding<LocalWhisperModelPreset> { settingBinding(\.localModelPreset) }
     private var modelPresetBinding: Binding<GeminiModelPreset> { settingBinding(\.modelPreset) }
     private var meetingEngineModeBinding: Binding<TranscriptionEngineMode> { settingBinding(\.meetingEngineMode) }
@@ -684,17 +699,17 @@ struct SettingsView: View {
 
     private var apiKeySourceLabel: String {
         switch keychain.source {
-        case .loading: "Checking Keychain..."
-        case .keychain: "Loaded from Keychain"
-        case .environment: "Loaded from GEMINI_API_KEY env"
-        case .none: "Not set"
+        case .loading: s.t("Checking Keychain...", "正在检查钥匙串...")
+        case .keychain: s.t("Loaded from Keychain", "已从钥匙串读取")
+        case .environment: s.t("Loaded from GEMINI_API_KEY env", "已从 GEMINI_API_KEY 读取")
+        case .none: s.t("Not set", "未设置")
         }
     }
 
     private func saveAPIKey() {
         do {
             try keychain.save(apiKeyDraft)
-            keyStatusMessage = "Saved to Keychain."
+            keyStatusMessage = s.t("Saved to Keychain.", "已保存到钥匙串。")
             connectionMessage = nil
         } catch {
             keyStatusMessage = error.localizedDescription
@@ -705,7 +720,7 @@ struct SettingsView: View {
         do {
             try keychain.delete()
             apiKeyDraft = ""
-            keyStatusMessage = "Cleared Keychain entry."
+            keyStatusMessage = s.t("Cleared Keychain entry.", "已清除钥匙串中的 Key。")
             connectionMessage = nil
         } catch {
             keyStatusMessage = error.localizedDescription
@@ -718,7 +733,10 @@ struct SettingsView: View {
         do {
             try await controller.testConnection()
             connectionSucceeded = true
-            connectionMessage = "Connected to \(controller.settings.resolvedModelID)."
+            connectionMessage = s.t(
+                "Connected to \(controller.settings.resolvedModelID).",
+                "已连接到 \(controller.settings.resolvedModelID)。"
+            )
         } catch {
             connectionSucceeded = false
             connectionMessage = error.localizedDescription
