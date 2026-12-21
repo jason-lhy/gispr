@@ -10,68 +10,24 @@ public struct RoutingTranscriptionProvider: TranscriptionProvider {
     }
 
     public func transcribe(_ request: TranscriptionRequest, apiKey: String) async throws -> TranscriptionResult {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        switch request.engineMode {
-        case .geminiOnly:
-            return try await gemini.transcribe(request, apiKey: trimmedKey)
-
-        case .localOnly:
-            let result = try await local.transcribe(request, apiKey: "")
-            return TranscriptionResult(
-                text: result.text,
-                modelID: result.modelID,
-                latencySeconds: result.latencySeconds,
-                backend: .local,
-                usedFallback: false
-            )
-
-        case .geminiWithLocalFallback:
-            guard !trimmedKey.isEmpty else {
-                do {
-                    let localResult = try await local.transcribe(request, apiKey: "")
-                    return TranscriptionResult(
-                        text: localResult.text,
-                        modelID: localResult.modelID,
-                        latencySeconds: localResult.latencySeconds,
-                        backend: .local,
-                        usedFallback: true
-                    )
-                } catch TranscriptionError.localModelNotReady {
-                    throw TranscriptionError.missingAPIKey
-                }
+        let routed = try await EngineFallbackRouter.route(
+            mode: request.engineMode,
+            apiKey: apiKey,
+            runGemini: { key in
+                try await gemini.transcribe(request, apiKey: key)
+            },
+            runLocal: {
+                try await local.transcribe(request, apiKey: "")
             }
+        )
 
-            do {
-                let geminiResult = try await gemini.transcribe(request, apiKey: trimmedKey)
-                return TranscriptionResult(
-                    text: geminiResult.text,
-                    modelID: geminiResult.modelID,
-                    latencySeconds: geminiResult.latencySeconds,
-                    backend: .gemini,
-                    usedFallback: false
-                )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch TranscriptionError.emptyTranscript {
-                throw TranscriptionError.emptyTranscript
-            } catch let primaryError {
-                do {
-                    let localResult = try await local.transcribe(request, apiKey: "")
-                    return TranscriptionResult(
-                        text: localResult.text,
-                        modelID: localResult.modelID,
-                        latencySeconds: localResult.latencySeconds,
-                        backend: .local,
-                        usedFallback: true
-                    )
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    throw primaryError
-                }
-            }
-        }
+        return TranscriptionResult(
+            text: routed.value.text,
+            modelID: routed.value.modelID,
+            latencySeconds: routed.value.latencySeconds,
+            backend: routed.backend,
+            usedFallback: routed.usedFallback
+        )
     }
 
     public func validateConnection(modelID: String, apiKey: String) async throws {

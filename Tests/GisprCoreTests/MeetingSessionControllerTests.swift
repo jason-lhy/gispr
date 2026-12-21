@@ -109,6 +109,39 @@ struct MeetingSessionControllerTests {
         #expect(controller.meetings.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: store.audioDirectory(for: id).path))
     }
+
+    @Test func emptyAPIKeyInFallbackModeRoutesDirectlyToLocal() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-meet-fallback-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let ai = FakeMeetingAI(chunkTexts: ["Should not call Gemini"], summary: "### Summary")
+        let localProvider = FakeLocalChunkProvider(text: "Local meeting transcript")
+        let controller = MeetingSessionController(
+            capture: FakeMeetingCapture(chunksToReturn: [
+                MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 10),
+            ]),
+            aiService: ai,
+            localFallbackProvider: localProvider,
+            apiKeyReader: TestKeyReader(key: "   "),
+            settingsProvider: { AppSettings(engineMode: .geminiWithLocalFallback) },
+            store: store
+        )
+
+        await controller.startMeeting(title: "Offline Meeting")
+        let id = controller.meetings.first!.id
+        let audioDir = store.audioDirectory(for: id)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        try WAVEncoder.encodePCM16Mono(samples: [100, -100]).write(to: audioDir.appendingPathComponent("chunk-000.wav"))
+
+        await controller.stopAndProcessMeeting()
+
+        #expect(ai.transcribeCallCount == 0)
+        #expect(localProvider.callCount == 1)
+        let record = controller.meetings.first!
+        #expect(record.transcript == "Local meeting transcript")
+        #expect(record.status == .completed)
+    }
 }
 
 private final class FakeMeetingCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
@@ -137,6 +170,7 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     var chunkTexts: [String]
     var summary: String
     var shouldFailTranscribe = false
+    var transcribeCallCount = 0
     private var chunkCallIndex = 0
 
     init(chunkTexts: [String], summary: String) {
@@ -145,6 +179,7 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     }
 
     func transcribeChunk(fileURL: URL, modelID: String, customVocabulary: [String], apiKey: String) async throws -> String {
+        transcribeCallCount += 1
         if shouldFailTranscribe {
             throw TranscriptionError.networkError("Offline")
         }
@@ -156,6 +191,17 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     func summarizeMeeting(title: String, transcript: String, modelID: String, apiKey: String) async throws -> String {
         summary
     }
+}
+
+private final class FakeLocalChunkProvider: TranscriptionProvider, @unchecked Sendable {
+    let text: String
+    var callCount = 0
+    init(text: String) { self.text = text }
+    func transcribe(_ request: TranscriptionRequest, apiKey: String) async throws -> TranscriptionResult {
+        callCount += 1
+        return TranscriptionResult(text: text, modelID: "whisper-local", latencySeconds: 0.2, backend: .local)
+    }
+    func validateConnection(modelID: String, apiKey: String) async throws {}
 }
 
 private struct TestKeyReader: APIKeyReader {

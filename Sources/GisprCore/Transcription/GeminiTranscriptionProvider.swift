@@ -3,9 +3,9 @@ import Foundation
 public typealias HTTPTransport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
 public struct GeminiTranscriptionProvider: TranscriptionProvider {
-    public static let baseEndpoint = "https://generativelanguage.googleapis.com/v1beta/models"
+    public static let baseEndpoint = GeminiClient.baseModelsEndpoint
 
-    private let transport: HTTPTransport
+    private let client: GeminiClient
     private let clock: @Sendable () -> TimeInterval
 
     public init(
@@ -16,41 +16,24 @@ public struct GeminiTranscriptionProvider: TranscriptionProvider {
             Date().timeIntervalSince1970
         }
     ) {
-        self.transport = transport
+        self.client = GeminiClient(transport: transport)
         self.clock = clock
     }
 
     public func transcribe(_ request: TranscriptionRequest, apiKey: String) async throws -> TranscriptionResult {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw TranscriptionError.missingAPIKey
-        }
-
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
         let modelID = request.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let urlRequest = try buildGenerateContentRequest(
-            request: request,
-            modelID: modelID,
-            apiKey: trimmedKey
-        )
+        let body = buildGenerateContentBody(request: request)
 
         let startedAt = clock()
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await transport(urlRequest)
-        } catch {
-            throw TranscriptionError.networkError(error.localizedDescription)
-        }
+        let rawText = try await client.generateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 45
+        )
         let latency = max(0, clock() - startedAt)
 
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw TranscriptionError.invalidResponse("Non-HTTP response received.")
-        }
-
-        if !(200...299).contains(httpResponse.statusCode) {
-            throw mapHTTPError(statusCode: httpResponse.statusCode, data: data, modelID: modelID)
-        }
-
-        let rawText = try parseTranscriptText(from: data)
         let cleaned = TextPostProcessor.clean(rawText)
         guard !cleaned.isEmpty else {
             throw TranscriptionError.emptyTranscript
@@ -64,36 +47,8 @@ public struct GeminiTranscriptionProvider: TranscriptionProvider {
     }
 
     public func validateConnection(modelID: String, apiKey: String) async throws {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw TranscriptionError.missingAPIKey
-        }
-
-        let cleanModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let encodedModel = encodeModelPathComponent(cleanModelID)
-        guard let url = URL(string: "\(Self.baseEndpoint)/\(encodedModel)") else {
-            throw TranscriptionError.badRequest("Invalid model ID: \(cleanModelID)")
-        }
-
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = "GET"
-        urlRequest.timeoutInterval = 15
-        urlRequest.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
-
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await transport(urlRequest)
-        } catch {
-            throw TranscriptionError.networkError(error.localizedDescription)
-        }
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw TranscriptionError.invalidResponse("Non-HTTP response received.")
-        }
-
-        if !(200...299).contains(httpResponse.statusCode) {
-            throw mapHTTPError(statusCode: httpResponse.statusCode, data: data, modelID: cleanModelID)
-        }
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
+        try await client.getModel(modelID: modelID, apiKey: trimmedKey, timeout: 15)
     }
 
     func buildGenerateContentRequest(
@@ -101,21 +56,28 @@ public struct GeminiTranscriptionProvider: TranscriptionProvider {
         modelID: String,
         apiKey: String
     ) throws -> URLRequest {
-        let encodedModel = encodeModelPathComponent(modelID)
-        guard let url = URL(string: "\(Self.baseEndpoint)/\(encodedModel):generateContent") else {
-            throw TranscriptionError.badRequest("Invalid model ID: \(modelID)")
-        }
+        let url = try GeminiClient.modelURL(modelID: modelID, suffix: ":generateContent")
+        let encodedBody = try JSONSerialization.data(withJSONObject: buildGenerateContentBody(request: request))
 
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        urlRequest.timeoutInterval = 45
+        urlRequest.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = encodedBody
+        return urlRequest
+    }
+
+    private func buildGenerateContentBody(request: TranscriptionRequest) -> [String: Any] {
         let audioBase64 = request.audio.wavData.base64EncodedString()
         let vocab = AppSettings.normalizeVocabulary(request.customVocabulary)
 
-        let body: [String: Any]
         if request.usesDedicatedTranscribeConfig {
             var transcriptionConfig: [String: Any] = ["mode": "SMART"]
             if !vocab.isEmpty {
                 transcriptionConfig["customVocabulary"] = vocab
             }
-            body = [
+            return [
                 "contents": [
                     [
                         "parts": [
@@ -132,40 +94,31 @@ public struct GeminiTranscriptionProvider: TranscriptionProvider {
                     "audioTranscriptionConfig": transcriptionConfig,
                 ],
             ]
-        } else {
-            body = [
-                "systemInstruction": [
-                    "parts": [
-                        ["text": Self.buildFlashSystemPrompt(vocabulary: vocab)],
-                    ],
-                ],
-                "contents": [
-                    [
-                        "parts": [
-                            [
-                                "inlineData": [
-                                    "mimeType": "audio/wav",
-                                    "data": audioBase64,
-                                ],
-                            ],
-                            ["text": "Transcribe this speech."],
-                        ],
-                    ],
-                ],
-                "generationConfig": [
-                    "temperature": 0.0,
-                ],
-            ]
         }
 
-        let encodedBody = try JSONSerialization.data(withJSONObject: body)
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = "POST"
-        urlRequest.timeoutInterval = 45
-        urlRequest.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlRequest.httpBody = encodedBody
-        return urlRequest
+        return [
+            "systemInstruction": [
+                "parts": [
+                    ["text": Self.buildFlashSystemPrompt(vocabulary: vocab)],
+                ],
+            ],
+            "contents": [
+                [
+                    "parts": [
+                        [
+                            "inlineData": [
+                                "mimeType": "audio/wav",
+                                "data": audioBase64,
+                            ],
+                        ],
+                        ["text": "Transcribe this speech."],
+                    ],
+                ],
+            ],
+            "generationConfig": [
+                "temperature": 0.0,
+            ],
+        ]
     }
 
     static func buildFlashSystemPrompt(vocabulary: [String]) -> String {
@@ -184,74 +137,4 @@ public struct GeminiTranscriptionProvider: TranscriptionProvider {
         }
         return prompt
     }
-
-    private func parseTranscriptText(from data: Data) throws -> String {
-        let decoded: GeminiGenerateContentResponse
-        do {
-            decoded = try JSONDecoder().decode(GeminiGenerateContentResponse.self, from: data)
-        } catch {
-            throw TranscriptionError.invalidResponse("Failed to decode JSON response.")
-        }
-
-        guard let parts = decoded.candidates?.first?.content?.parts else {
-            return ""
-        }
-        return parts.compactMap(\.text).joined()
-    }
-
-    private func mapHTTPError(statusCode: Int, data: Data, modelID: String) -> TranscriptionError {
-        let message = parseErrorMessage(from: data) ?? "HTTP \(statusCode)"
-        let lowerMessage = message.lowercased()
-
-        switch statusCode {
-        case 401, 403:
-            return .unauthorized(message)
-        case 429:
-            return .rateLimited(message)
-        case 404:
-            return .modelUnavailable(modelID: modelID, message: message)
-        case 400:
-            if lowerMessage.contains("model") && (lowerMessage.contains("not found") || lowerMessage.contains("unsupported")) {
-                return .modelUnavailable(modelID: modelID, message: message)
-            }
-            return .badRequest(message)
-        case 500...599:
-            return .networkError(message)
-        default:
-            return .badRequest(message)
-        }
-    }
-
-    private func parseErrorMessage(from data: Data) -> String? {
-        guard let decoded = try? JSONDecoder().decode(GeminiErrorEnvelope.self, from: data) else {
-            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return decoded.error.message
-    }
-
-    private func encodeModelPathComponent(_ modelID: String) -> String {
-        modelID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? modelID
-    }
-}
-
-private struct GeminiGenerateContentResponse: Decodable {
-    struct Candidate: Decodable {
-        struct Content: Decodable {
-            struct Part: Decodable {
-                let text: String?
-            }
-            let parts: [Part]?
-        }
-        let content: Content?
-    }
-    let candidates: [Candidate]?
-}
-
-private struct GeminiErrorEnvelope: Decodable {
-    struct ErrorDetail: Decodable {
-        let code: Int?
-        let message: String
-        let status: String?
-    }
-    let error: ErrorDetail
 }

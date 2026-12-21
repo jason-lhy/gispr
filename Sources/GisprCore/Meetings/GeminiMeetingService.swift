@@ -17,11 +17,11 @@ public protocol MeetingAIService: Sendable {
 }
 
 public struct GeminiMeetingService: MeetingAIService {
-    public static let baseModelsEndpoint = "https://generativelanguage.googleapis.com/v1beta/models"
-    public static let uploadFilesEndpoint = "https://generativelanguage.googleapis.com/upload/v1beta/files"
-    public static let filesAPIBase = "https://generativelanguage.googleapis.com/v1beta"
+    public static let baseModelsEndpoint = GeminiClient.baseModelsEndpoint
+    public static let uploadFilesEndpoint = GeminiClient.uploadFilesEndpoint
+    public static let filesAPIBase = GeminiClient.filesAPIBase
 
-    private let transport: HTTPTransport
+    private let client: GeminiClient
     private let inlineByteThreshold: Int
 
     public init(
@@ -30,7 +30,7 @@ public struct GeminiMeetingService: MeetingAIService {
         },
         inlineByteThreshold: Int = 4 * 1024 * 1024
     ) {
-        self.transport = transport
+        self.client = GeminiClient(transport: transport)
         self.inlineByteThreshold = inlineByteThreshold
     }
 
@@ -40,10 +40,7 @@ public struct GeminiMeetingService: MeetingAIService {
         customVocabulary: [String],
         apiKey: String
     ) async throws -> String {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw TranscriptionError.missingAPIKey
-        }
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
 
         let audioData = try Data(contentsOf: fileURL)
         guard audioData.count > 44 else {
@@ -56,9 +53,9 @@ public struct GeminiMeetingService: MeetingAIService {
             if let uploadedFile {
                 let name = uploadedFile.name
                 let key = trimmedKey
-                let transport = self.transport
+                let client = self.client
                 Task {
-                    await Self.deleteUploadedFile(name: name, apiKey: key, transport: transport)
+                    await client.deleteResource(path: name, apiKey: key)
                 }
             }
         }
@@ -131,7 +128,12 @@ public struct GeminiMeetingService: MeetingAIService {
             ]
         }
 
-        let text = try await generateContent(modelID: cleanModelID, body: body, apiKey: trimmedKey)
+        let text = try await client.generateContent(
+            modelID: cleanModelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 180
+        )
         return TextPostProcessor.clean(text)
     }
 
@@ -141,10 +143,7 @@ public struct GeminiMeetingService: MeetingAIService {
         modelID: String,
         apiKey: String
     ) async throws -> String {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw TranscriptionError.missingAPIKey
-        }
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
         let cleanTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTranscript.isEmpty else {
             throw TranscriptionError.emptyTranscript
@@ -178,10 +177,11 @@ public struct GeminiMeetingService: MeetingAIService {
             ],
         ]
 
-        let text = try await generateContent(
-            modelID: modelID.trimmingCharacters(in: .whitespacesAndNewlines),
+        let text = try await client.generateContent(
+            modelID: modelID,
             body: body,
-            apiKey: trimmedKey
+            apiKey: trimmedKey,
+            timeout: 180
         )
         return TextPostProcessor.clean(text)
     }
@@ -209,14 +209,7 @@ public struct GeminiMeetingService: MeetingAIService {
             "file": ["display_name": displayName],
         ])
 
-        let (startData, startResponse) = try await performTransport(startRequest)
-        guard let startHTTP = startResponse as? HTTPURLResponse else {
-            throw TranscriptionError.invalidResponse("Non-HTTP response starting upload.")
-        }
-        guard (200...299).contains(startHTTP.statusCode) else {
-            throw mapHTTPError(statusCode: startHTTP.statusCode, data: startData, modelID: "files")
-        }
-
+        let (_, startHTTP) = try await client.send(startRequest, modelIDForErrors: "files")
         guard let uploadURLString = startHTTP.value(forHTTPHeaderField: "X-Goog-Upload-URL"),
               let uploadURL = URL(string: uploadURLString) else {
             throw TranscriptionError.invalidResponse("Missing X-Goog-Upload-URL header.")
@@ -230,89 +223,11 @@ public struct GeminiMeetingService: MeetingAIService {
         uploadRequest.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
         uploadRequest.httpBody = data
 
-        let (uploadData, uploadResponse) = try await performTransport(uploadRequest)
-        guard let uploadHTTP = uploadResponse as? HTTPURLResponse else {
-            throw TranscriptionError.invalidResponse("Non-HTTP response uploading audio.")
-        }
-        guard (200...299).contains(uploadHTTP.statusCode) else {
-            throw mapHTTPError(statusCode: uploadHTTP.statusCode, data: uploadData, modelID: "files")
-        }
-
+        let (uploadData, _) = try await client.send(uploadRequest, modelIDForErrors: "files")
         guard let envelope = try? JSONDecoder().decode(UploadedFileEnvelope.self, from: uploadData) else {
             throw TranscriptionError.invalidResponse("Could not parse uploaded file metadata.")
         }
         return envelope.file
-    }
-
-    private func generateContent(
-        modelID: String,
-        body: [String: Any],
-        apiKey: String
-    ) async throws -> String {
-        let encodedModel = modelID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? modelID
-        guard let url = URL(string: "\(Self.baseModelsEndpoint)/\(encodedModel):generateContent") else {
-            throw TranscriptionError.badRequest("Invalid model ID: \(modelID)")
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 180
-        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await performTransport(request)
-        guard let http = response as? HTTPURLResponse else {
-            throw TranscriptionError.invalidResponse("Non-HTTP response received.")
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw mapHTTPError(statusCode: http.statusCode, data: data, modelID: modelID)
-        }
-
-        guard let decoded = try? JSONDecoder().decode(MeetingGenerateContentResponse.self, from: data),
-              let parts = decoded.candidates?.first?.content?.parts else {
-            return ""
-        }
-        return parts.compactMap(\.text).joined()
-    }
-
-    private func performTransport(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        do {
-            return try await transport(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw TranscriptionError.networkError(error.localizedDescription)
-        }
-    }
-
-    private static func deleteUploadedFile(name: String, apiKey: String, transport: HTTPTransport) async {
-        let cleanName = name.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !cleanName.isEmpty, let url = URL(string: "\(filesAPIBase)/\(cleanName)") else {
-            return
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-        request.timeoutInterval = 15
-        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        _ = try? await transport(request)
-    }
-
-    private func mapHTTPError(statusCode: Int, data: Data, modelID: String) -> TranscriptionError {
-        let message: String
-        if let decoded = try? JSONDecoder().decode(MeetingErrorEnvelope.self, from: data) {
-            message = decoded.error.message
-        } else {
-            message = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "HTTP \(statusCode)"
-        }
-
-        switch statusCode {
-        case 401, 403: return .unauthorized(message)
-        case 429: return .rateLimited(message)
-        case 404: return .modelUnavailable(modelID: modelID, message: message)
-        case 500...599: return .networkError(message)
-        default: return .badRequest(message)
-        }
     }
 }
 
@@ -323,24 +238,4 @@ private struct UploadedGeminiFile: Decodable, Sendable {
 
 private struct UploadedFileEnvelope: Decodable {
     let file: UploadedGeminiFile
-}
-
-private struct MeetingGenerateContentResponse: Decodable {
-    struct Candidate: Decodable {
-        struct Content: Decodable {
-            struct Part: Decodable {
-                let text: String?
-            }
-            let parts: [Part]?
-        }
-        let content: Content?
-    }
-    let candidates: [Candidate]?
-}
-
-private struct MeetingErrorEnvelope: Decodable {
-    struct ErrorDetail: Decodable {
-        let message: String
-    }
-    let error: ErrorDetail
 }

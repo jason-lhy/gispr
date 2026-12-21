@@ -50,9 +50,10 @@ public final class DictationSessionController {
     public private(set) var history: [HistoryEntry]
     public private(set) var lastFailedDictation: FailedDictation?
     public private(set) var activeSelectionLength: Int = 0
+    @ObservationIgnored public var onSettingsChanged: (@MainActor (AppSettings, AppSettings) -> Void)?
 
     private let recorder: AudioRecorderProtocol
-    private let provider: TranscriptionProvider
+    private let pipeline: DictationPipeline
     private let injector: TextInjectorProtocol
     private let apiKeyReader: APIKeyReader
     private let settingsStore: SettingsStorage
@@ -60,7 +61,6 @@ public final class DictationSessionController {
     private let mediaController: MediaPlaybackControllerProtocol?
     private let soundPlayer: SoundCuePlayerProtocol?
     private let contextProvider: ActiveAppContextProvider?
-    private let refiner: TextRefinementProvider?
     private let resetCompletedDelay: Duration
     private let resetFailedDelay: Duration
     private let minimumAudioDuration: TimeInterval
@@ -90,7 +90,7 @@ public final class DictationSessionController {
         minimumAudioRMS: Float = 0.003
     ) {
         self.recorder = recorder
-        self.provider = provider
+        self.pipeline = DictationPipeline(provider: provider, refiner: refiner)
         self.injector = injector
         self.apiKeyReader = apiKeyReader
         self.settingsStore = settingsStore
@@ -98,7 +98,6 @@ public final class DictationSessionController {
         self.mediaController = mediaController
         self.soundPlayer = soundPlayer
         self.contextProvider = contextProvider
-        self.refiner = refiner
         self.resetCompletedDelay = resetCompletedDelay
         self.resetFailedDelay = resetFailedDelay
         self.minimumAudioDuration = minimumAudioDuration
@@ -165,15 +164,21 @@ public final class DictationSessionController {
     }
 
     public func updateSettings(_ newSettings: AppSettings) {
+        let previous = settings
         settings = newSettings
         try? settingsStore.save(newSettings)
+        onSettingsChanged?(previous, newSettings)
+    }
+
+    public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        var updated = settings
+        mutate(&updated)
+        updateSettings(updated)
     }
 
     public func setEngineMode(_ mode: TranscriptionEngineMode) {
         guard settings.engineMode != mode else { return }
-        var updated = settings
-        updated.engineMode = mode
-        updateSettings(updated)
+        updateSettings { $0.engineMode = mode }
     }
 
     public func clearHistory() {
@@ -247,7 +252,7 @@ public final class DictationSessionController {
         guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranscriptionError.missingAPIKey
         }
-        try await provider.validateConnection(modelID: settings.resolvedModelID, apiKey: apiKey)
+        try await pipeline.validateConnection(modelID: settings.resolvedModelID, apiKey: apiKey)
     }
 
     public func waitForPendingWork() async {
@@ -341,76 +346,38 @@ public final class DictationSessionController {
             return
         }
 
-        let request = TranscriptionRequest(
-            audio: clip,
-            modelID: currentSettings.resolvedModelID,
-            usesDedicatedTranscribeConfig: currentSettings.usesDedicatedTranscribeConfig,
-            customVocabulary: currentSettings.normalizedVocabulary,
-            engineMode: currentSettings.engineMode,
-            localModelVariant: currentSettings.localModelPreset.variantID
-        )
-
         state = .transcribing(audioDuration: clip.durationSeconds)
 
         transcriptionTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await self.provider.transcribe(request, apiKey: apiKey)
-                guard !Task.isCancelled else { return }
-
                 let context = await contextTask?.value
                 guard !Task.isCancelled else { return }
 
-                let effectiveStyle = currentSettings.adaptStyleToFrontmostApp ? (context?.style ?? .neutral) : .neutral
-                let selectedText = currentSettings.enableSelectionCommandMode
-                    ? Self.sanitizedSelection(context?.selectedText)
-                    : nil
-
-                var candidateText = result.text
-                if let refiner = self.refiner, !apiKey.isEmpty {
-                    let shouldRefine = selectedText != nil
-                        || (result.backend == .local && currentSettings.polishLocalWithGemini)
-                    if shouldRefine,
-                       let refined = try? await refiner.refine(
-                           transcript: result.text,
-                           selectedText: selectedText,
-                           appStyle: effectiveStyle,
-                           vocabulary: currentSettings.normalizedVocabulary,
-                           apiKey: apiKey
-                       ),
-                       !refined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        candidateText = refined
-                    }
-                }
-                guard !Task.isCancelled else { return }
-
-                let formattedText = TextPostProcessor.format(
-                    candidateText,
-                    snippets: currentSettings.snippets,
-                    autoSpaceCJKAndLatin: currentSettings.autoSpaceCJKAndLatin,
-                    stripTrailingPeriodForShortText: currentSettings.stripTrailingPeriodForShortText,
-                    appStyle: effectiveStyle
+                let output = try await self.pipeline.process(
+                    clip: clip,
+                    settings: currentSettings,
+                    context: context,
+                    apiKey: apiKey
                 )
-                guard !formattedText.isEmpty else {
-                    throw TranscriptionError.emptyTranscript
-                }
+                guard !Task.isCancelled else { return }
 
                 let allowAutoPaste = context?.isEditableFocus ?? true
                 self.lastFailedDictation = nil
-                self.state = .injecting(text: formattedText)
+                self.state = .injecting(text: output.text)
                 let outcome = await self.injector.inject(
-                    text: formattedText,
+                    text: output.text,
                     restoreClipboard: currentSettings.restoreClipboardAfterPaste,
                     allowAutoPaste: allowAutoPaste
                 )
                 guard !Task.isCancelled else { return }
 
                 let entry = HistoryEntry(
-                    text: formattedText,
-                    modelID: result.modelID,
-                    backend: result.backend,
+                    text: output.text,
+                    modelID: output.modelID,
+                    backend: output.backend,
                     audioDurationSeconds: clip.durationSeconds,
-                    latencySeconds: result.latencySeconds
+                    latencySeconds: output.latencySeconds
                 )
                 if let updated = try? self.historyStore.append(entry, maxEntries: currentSettings.maxHistoryEntries) {
                     self.history = updated
@@ -425,11 +392,11 @@ public final class DictationSessionController {
                 }
 
                 self.state = .completed(
-                    text: formattedText,
+                    text: output.text,
                     copiedOnly: copiedOnly,
-                    latencySeconds: result.latencySeconds,
-                    backend: result.backend,
-                    usedFallback: result.usedFallback
+                    latencySeconds: output.latencySeconds,
+                    backend: output.backend,
+                    usedFallback: output.usedFallback
                 )
                 self.scheduleReset(after: self.resetCompletedDelay)
             } catch is CancellationError {
@@ -467,7 +434,7 @@ public final class DictationSessionController {
             guard !Task.isCancelled else { return nil }
             await MainActor.run { [weak self] in
                 guard let self, case .recording = self.state else { return }
-                if commandModeEnabled, let selected = Self.sanitizedSelection(context.selectedText) {
+                if commandModeEnabled, let selected = DictationPipeline.sanitizedSelection(context.selectedText) {
                     self.activeSelectionLength = selected.count
                 } else {
                     self.activeSelectionLength = 0
@@ -475,15 +442,6 @@ public final class DictationSessionController {
             }
             return context
         }
-    }
-
-    private static func sanitizedSelection(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              trimmed.count >= 2,
-              trimmed.count <= 8_000 else {
-            return nil
-        }
-        return trimmed
     }
 
     private func beginMediaPauseIfNeeded() {

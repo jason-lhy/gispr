@@ -282,7 +282,7 @@ public final class MeetingSessionController {
 
         if currentSettings.engineMode == .localOnly || apiKey.isEmpty {
             if usedLocalForAnyChunk || apiKey.isEmpty {
-                record.summaryMarkdown = "Local mode: add a Gemini API key in API & Model to generate structured meeting notes."
+                record.summaryMarkdown = "Local mode: add a Gemini API key in Settings to generate structured meeting notes."
             }
             record.status = .completed
             saveRecord(record)
@@ -316,53 +316,45 @@ public final class MeetingSessionController {
         settings: AppSettings,
         apiKey: String
     ) async throws -> (text: String, modelID: String, isLocal: Bool) {
-        if settings.engineMode == .localOnly {
-            guard let localFallbackProvider else {
-                throw TranscriptionError.localModelNotReady("Local model provider unavailable.")
-            }
-            let clip = AudioClip(wavData: try Data(contentsOf: url), durationSeconds: chunkDuration)
-            let request = TranscriptionRequest(
-                audio: clip,
-                modelID: settings.localModelPreset.variantID,
-                usesDedicatedTranscribeConfig: false,
-                customVocabulary: settings.normalizedVocabulary,
-                engineMode: .localOnly,
-                localModelVariant: settings.localModelPreset.variantID
-            )
-            let result = try await localFallbackProvider.transcribe(request, apiKey: "")
-            return (result.text, result.modelID, true)
-        }
+        let localProvider = self.localFallbackProvider
+        let service = self.aiService
 
+        let routed: RoutedOutcome<(text: String, modelID: String)>
         do {
-            let text = try await aiService.transcribeChunk(
-                fileURL: url,
-                modelID: settings.resolvedModelID,
-                customVocabulary: settings.normalizedVocabulary,
-                apiKey: apiKey
+            routed = try await EngineFallbackRouter.route(
+                mode: settings.engineMode,
+                apiKey: apiKey,
+                runGemini: { key in
+                    let text = try await service.transcribeChunk(
+                        fileURL: url,
+                        modelID: settings.resolvedModelID,
+                        customVocabulary: settings.normalizedVocabulary,
+                        apiKey: key
+                    )
+                    return (text: text, modelID: settings.resolvedModelID)
+                },
+                runLocal: {
+                    guard let localProvider else {
+                        throw TranscriptionError.localModelNotReady("Local model provider unavailable.")
+                    }
+                    let clip = AudioClip(wavData: try Data(contentsOf: url), durationSeconds: chunkDuration)
+                    let request = TranscriptionRequest(
+                        audio: clip,
+                        modelID: settings.localModelPreset.variantID,
+                        usesDedicatedTranscribeConfig: false,
+                        customVocabulary: settings.normalizedVocabulary,
+                        engineMode: .localOnly,
+                        localModelVariant: settings.localModelPreset.variantID
+                    )
+                    let result = try await localProvider.transcribe(request, apiKey: "")
+                    return (text: result.text, modelID: result.modelID)
+                }
             )
-            return (text, settings.resolvedModelID, false)
         } catch TranscriptionError.emptyTranscript {
             return ("", settings.resolvedModelID, false)
-        } catch let primaryError {
-            guard settings.engineMode == .geminiWithLocalFallback, let localFallbackProvider else {
-                throw primaryError
-            }
-            do {
-                let clip = AudioClip(wavData: try Data(contentsOf: url), durationSeconds: chunkDuration)
-                let request = TranscriptionRequest(
-                    audio: clip,
-                    modelID: settings.localModelPreset.variantID,
-                    usesDedicatedTranscribeConfig: false,
-                    customVocabulary: settings.normalizedVocabulary,
-                    engineMode: .localOnly,
-                    localModelVariant: settings.localModelPreset.variantID
-                )
-                let result = try await localFallbackProvider.transcribe(request, apiKey: "")
-                return (result.text, result.modelID, true)
-            } catch {
-                throw primaryError
-            }
         }
+
+        return (routed.value.text, routed.value.modelID, routed.backend == .local)
     }
 
     private func saveRecord(_ record: MeetingRecord) {

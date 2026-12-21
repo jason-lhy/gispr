@@ -13,7 +13,7 @@ public protocol TextRefinementProvider: Sendable {
 public struct GeminiTextRefinementService: TextRefinementProvider {
     public static let defaultModelID = "gemini-3.5-flash-lite"
 
-    private let transport: HTTPTransport
+    private let client: GeminiClient
     private let modelID: String
 
     public init(
@@ -23,7 +23,7 @@ public struct GeminiTextRefinementService: TextRefinementProvider {
         }
     ) {
         self.modelID = modelID
-        self.transport = transport
+        self.client = GeminiClient(transport: transport)
     }
 
     public func refine(
@@ -33,19 +33,10 @@ public struct GeminiTextRefinementService: TextRefinementProvider {
         vocabulary: [String],
         apiKey: String
     ) async throws -> String {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw TranscriptionError.missingAPIKey
-        }
-
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
         let cleanTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTranscript.isEmpty else {
             throw TranscriptionError.emptyTranscript
-        }
-
-        let encodedModel = modelID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? modelID
-        guard let url = URL(string: "\(GeminiTranscriptionProvider.baseEndpoint)/\(encodedModel):generateContent") else {
-            throw TranscriptionError.badRequest("Invalid refinement model ID: \(modelID)")
         }
 
         let systemPrompt: String
@@ -86,33 +77,12 @@ public struct GeminiTextRefinementService: TextRefinementProvider {
             ]
         ]
 
-        let encodedBody = try JSONSerialization.data(withJSONObject: body)
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = "POST"
-        urlRequest.timeoutInterval = 8
-        urlRequest.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlRequest.httpBody = encodedBody
-
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await transport(urlRequest)
-        } catch {
-            throw TranscriptionError.networkError(error.localizedDescription)
-        }
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw TranscriptionError.invalidResponse("Non-HTTP response received.")
-        }
-        guard (200...299).contains(httpResponse.statusCode) else {
-            throw TranscriptionError.networkError("Refinement failed with HTTP \(httpResponse.statusCode)")
-        }
-
-        guard let decoded = try? JSONDecoder().decode(RefinementResponse.self, from: data),
-              let rawText = decoded.candidates?.first?.content?.parts?.compactMap(\.text).joined() else {
-            throw TranscriptionError.invalidResponse("Failed to decode refinement response.")
-        }
-
+        let rawText = try await client.generateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 8
+        )
         let cleaned = TextPostProcessor.clean(rawText)
         guard !cleaned.isEmpty else {
             throw TranscriptionError.emptyTranscript
@@ -159,17 +129,4 @@ public struct GeminiTextRefinementService: TextRefinementProvider {
         case .neutral: "Natural general writing with clean punctuation."
         }
     }
-}
-
-private struct RefinementResponse: Decodable {
-    struct Candidate: Decodable {
-        struct Content: Decodable {
-            struct Part: Decodable {
-                let text: String?
-            }
-            let parts: [Part]?
-        }
-        let content: Content?
-    }
-    let candidates: [Candidate]?
 }
