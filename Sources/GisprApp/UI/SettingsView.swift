@@ -1,0 +1,323 @@
+import AppKit
+import GisprCore
+import SwiftUI
+
+struct SettingsView: View {
+    let controller: DictationSessionController
+    let permissions: PermissionsManager
+    let keychain: KeychainStore
+    let onHotkeyChanged: (HotkeyBinding) -> Void
+
+    @State private var apiKeyDraft = ""
+    @State private var keyStatusMessage: String?
+    @State private var connectionMessage: String?
+    @State private var connectionSucceeded: Bool?
+    @State private var isTestingConnection = false
+    @State private var vocabularyText = ""
+    @State private var customModelDraft = ""
+
+    var body: some View {
+        TabView {
+            apiAndModelTab
+                .tabItem { Label("API & Model", systemImage: "key.fill") }
+
+            dictationTab
+                .tabItem { Label("Dictation", systemImage: "waveform") }
+
+            permissionsTab
+                .tabItem { Label("Permissions", systemImage: "lock.shield") }
+
+            historyTab
+                .tabItem { Label("History", systemImage: "clock") }
+        }
+        .padding(16)
+        .frame(width: 540, height: 480)
+        .onAppear {
+            apiKeyDraft = keychain.readFromKeychain() ?? ""
+            vocabularyText = controller.settings.customVocabulary.joined(separator: "\n")
+            customModelDraft = controller.settings.customModelID
+            permissions.refresh()
+        }
+    }
+
+    private var apiAndModelTab: some View {
+        Form {
+            Section("Gemini API key") {
+                SecureField("Paste Gemini API key", text: $apiKeyDraft)
+                HStack {
+                    Button("Save to Keychain") {
+                        saveAPIKey()
+                    }
+                    Button("Clear") {
+                        clearAPIKey()
+                    }
+                    Spacer()
+                    Text(apiKeySourceLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let keyStatusMessage {
+                    Text(keyStatusMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Transcription model") {
+                Picker("Model", selection: modelPresetBinding) {
+                    ForEach(GeminiModelPreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                Text(controller.settings.modelPreset.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if controller.settings.modelPreset == .custom {
+                    TextField("Model ID (e.g. gemini-3.5-flash-lite)", text: $customModelDraft)
+                        .onChange(of: customModelDraft) { _, newValue in
+                            var updated = controller.settings
+                            updated.customModelID = newValue
+                            controller.updateSettings(updated)
+                        }
+                }
+
+                HStack {
+                    Button(isTestingConnection ? "Testing..." : "Test connection") {
+                        Task { await runConnectionTest() }
+                    }
+                    .disabled(isTestingConnection)
+
+                    if let connectionMessage {
+                        Image(systemName: connectionSucceeded == true ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(connectionSucceeded == true ? .green : .red)
+                        Text(connectionMessage)
+                            .font(.caption)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var dictationTab: some View {
+        Form {
+            Section("Hotkey") {
+                Picker("Trigger key", selection: hotkeyBinding) {
+                    ForEach(HotkeyBinding.allCases) { binding in
+                        Text(binding.displayName).tag(binding)
+                    }
+                }
+                Text("Hold the trigger key to speak and release to paste. Double-tap to start or stop hands-free recording. Press Esc to cancel.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Clipboard") {
+                Toggle("Restore original clipboard after auto-paste", isOn: restoreClipboardBinding)
+            }
+
+            Section("Custom vocabulary (one term per line)") {
+                TextEditor(text: $vocabularyText)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(minHeight: 140)
+                    .onChange(of: vocabularyText) { _, newValue in
+                        let terms = newValue.components(separatedBy: .newlines)
+                        var updated = controller.settings
+                        updated.customVocabulary = AppSettings.normalizeVocabulary(terms)
+                        controller.updateSettings(updated)
+                    }
+                Text("\(controller.settings.normalizedVocabulary.count) / 1000 terms")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var permissionsTab: some View {
+        Form {
+            Section("macOS Permissions") {
+                permissionRow(
+                    title: "Microphone",
+                    description: "Needed to record voice for dictation.",
+                    granted: permissions.microphoneAuthorized,
+                    grantTitle: "Request Access",
+                    grantAction: {
+                        Task { _ = await permissions.requestMicrophonePermission() }
+                    },
+                    settingsAction: {
+                        permissions.openMicrophoneSettings()
+                    }
+                )
+
+                permissionRow(
+                    title: "Accessibility",
+                    description: "Needed to auto-paste into the active app and monitor global keys reliably.",
+                    granted: permissions.accessibilityTrusted,
+                    grantTitle: "Grant Access",
+                    grantAction: {
+                        permissions.promptAccessibilityPermission()
+                    },
+                    settingsAction: {
+                        permissions.openAccessibilitySettings()
+                    }
+                )
+
+                HStack {
+                    Spacer()
+                    Button("Refresh status") {
+                        permissions.refresh()
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var historyTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("\(controller.history.count) recent dictations")
+                    .font(.headline)
+                Spacer()
+                Button("Clear all") {
+                    controller.clearHistory()
+                }
+                .disabled(controller.history.isEmpty)
+            }
+
+            if controller.history.isEmpty {
+                ContentUnavailableView("No history yet", systemImage: "waveform", description: Text("Hold your trigger key to dictate your first note."))
+            } else {
+                List(controller.history) { entry in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.text)
+                            .font(.system(size: 13))
+                            .textSelection(.enabled)
+                        HStack(spacing: 10) {
+                            Text(entry.createdAt, style: .time)
+                            Text(entry.modelID)
+                            Text(String(format: "%.1fs audio", entry.audioDurationSeconds))
+                            Text(String(format: "%.2fs latency", entry.latencySeconds))
+                            Spacer()
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(entry.text, forType: .string)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+        }
+    }
+
+    private func permissionRow(
+        title: String,
+        description: String,
+        granted: Bool,
+        grantTitle: String,
+        grantAction: @escaping () -> Void,
+        settingsAction: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(granted ? .green : .orange)
+                .font(.title3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !granted {
+                Button(grantTitle, action: grantAction)
+            }
+            Button("Open Settings", action: settingsAction)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var modelPresetBinding: Binding<GeminiModelPreset> {
+        Binding(
+            get: { controller.settings.modelPreset },
+            set: { newValue in
+                var updated = controller.settings
+                updated.modelPreset = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var hotkeyBinding: Binding<HotkeyBinding> {
+        Binding(
+            get: { controller.settings.hotkey },
+            set: { newValue in
+                var updated = controller.settings
+                updated.hotkey = newValue
+                controller.updateSettings(updated)
+                onHotkeyChanged(newValue)
+            }
+        )
+    }
+
+    private var restoreClipboardBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.restoreClipboardAfterPaste },
+            set: { newValue in
+                var updated = controller.settings
+                updated.restoreClipboardAfterPaste = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var apiKeySourceLabel: String {
+        switch keychain.activeSource() {
+        case .keychain: "Loaded from Keychain"
+        case .environment: "Loaded from GEMINI_API_KEY env"
+        case .none: "Not set"
+        }
+    }
+
+    private func saveAPIKey() {
+        do {
+            try keychain.save(apiKeyDraft)
+            keyStatusMessage = "Saved to Keychain."
+            connectionMessage = nil
+        } catch {
+            keyStatusMessage = error.localizedDescription
+        }
+    }
+
+    private func clearAPIKey() {
+        do {
+            try keychain.delete()
+            apiKeyDraft = ""
+            keyStatusMessage = "Cleared Keychain entry."
+            connectionMessage = nil
+        } catch {
+            keyStatusMessage = error.localizedDescription
+        }
+    }
+
+    private func runConnectionTest() async {
+        isTestingConnection = true
+        defer { isTestingConnection = false }
+        do {
+            try await controller.testConnection()
+            connectionSucceeded = true
+            connectionMessage = "Connected to \(controller.settings.resolvedModelID)."
+        } catch {
+            connectionSucceeded = false
+            connectionMessage = error.localizedDescription
+        }
+    }
+}
