@@ -9,7 +9,7 @@ final class LocalModelManager {
     enum Status: Equatable {
         case idle
         case downloading(variant: String, progress: Double)
-        case loading(variant: String)
+        case loading(variant: String, startedAt: Date)
         case ready(variant: String)
         case failed(message: String)
     }
@@ -20,6 +20,7 @@ final class LocalModelManager {
     private(set) var status: Status = .idle
 
     @ObservationIgnored private var whisperKit: WhisperKit?
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
 
     init(modelsBaseURL: URL = JSONFileStore<AppSettings>.defaultDirectory().appendingPathComponent("Models", isDirectory: true)) {
         self.modelsBaseURL = modelsBaseURL
@@ -85,27 +86,45 @@ final class LocalModelManager {
     func downloadAndLoad(variant: String) async {
         guard !isBusy else { return }
 
-        do {
-            try FileManager.default.createDirectory(at: modelsBaseURL, withIntermediateDirectories: true)
-            status = .downloading(variant: variant, progress: 0)
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try FileManager.default.createDirectory(at: self.modelsBaseURL, withIntermediateDirectories: true)
+                self.status = .downloading(variant: variant, progress: 0)
 
-            let downloadedFolder = try await WhisperKit.download(
-                variant: variant,
-                downloadBase: modelsBaseURL,
-                progressCallback: { [weak self] progress in
-                    let fraction = progress.fractionCompleted
-                    Task { @MainActor [weak self] in
-                        guard let self, case .downloading(let active, _) = self.status, active == variant else { return }
-                        self.status = .downloading(variant: variant, progress: fraction)
+                let downloadedFolder = try await WhisperKit.download(
+                    variant: variant,
+                    downloadBase: self.modelsBaseURL,
+                    progressCallback: { [weak self] progress in
+                        let fraction = progress.fractionCompleted
+                        Task { @MainActor [weak self] in
+                            guard let self, case .downloading(let active, _) = self.status, active == variant else { return }
+                            self.status = .downloading(variant: variant, progress: fraction)
+                        }
                     }
-                }
-            )
+                )
 
-            refreshDownloadedModels()
-            _ = try await loadFromFolder(variant: variant, folder: downloadedFolder)
-        } catch {
-            refreshDownloadedModels()
-            status = .failed(message: error.localizedDescription)
+                try Task.checkCancellation()
+                self.refreshDownloadedModels()
+                _ = try await self.loadFromFolder(variant: variant, folder: downloadedFolder)
+            } catch is CancellationError {
+                self.refreshDownloadedModels()
+                self.status = .idle
+            } catch {
+                self.refreshDownloadedModels()
+                self.status = .failed(message: error.localizedDescription)
+            }
+            self.activeTask = nil
+        }
+        activeTask = task
+        await task.value
+    }
+
+    func cancelActiveOperation() {
+        activeTask?.cancel()
+        activeTask = nil
+        if isBusy {
+            status = .idle
         }
     }
 
@@ -156,11 +175,19 @@ final class LocalModelManager {
 
     func loadSelected(variant: String) async {
         guard !isBusy else { return }
-        do {
-            _ = try await loadIfDownloaded(variant: variant)
-        } catch {
-            status = .failed(message: error.localizedDescription)
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.loadIfDownloaded(variant: variant)
+            } catch is CancellationError {
+                self.status = .idle
+            } catch {
+                self.status = .failed(message: error.localizedDescription)
+            }
+            self.activeTask = nil
         }
+        activeTask = task
+        await task.value
     }
 
     func unloadModel() async {
@@ -192,9 +219,16 @@ final class LocalModelManager {
             loadedVariant = nil
         }
 
-        status = .loading(variant: variant)
+        status = .loading(variant: variant, startedAt: Date())
         let config = WhisperKitConfig(
+            downloadBase: modelsBaseURL,
             modelFolder: folder.path,
+            tokenizerFolder: modelsBaseURL,
+            computeOptions: ModelComputeOptions(
+                melCompute: .cpuOnly,
+                audioEncoderCompute: .cpuAndGPU,
+                textDecoderCompute: .cpuAndGPU
+            ),
             verbose: false,
             logLevel: .error,
             prewarm: false,

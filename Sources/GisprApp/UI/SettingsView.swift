@@ -148,17 +148,37 @@ struct SettingsView: View {
         case .downloading(let activeVariant, let progress) where activeVariant == variant:
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: progress)
-                Text(String(format: "Downloading %.0f%%...", progress * 100))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        case .loading(let activeVariant) where activeVariant == variant:
-            HStack(spacing: 8) {
-                ProgressView()
+                HStack {
+                    Text(String(format: "Downloading %.0f%%...", progress * 100))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") {
+                        localModels.cancelActiveOperation()
+                    }
                     .controlSize(.small)
-                Text("Loading model into Core ML / Neural Engine...")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                }
+            }
+        case .loading(let activeVariant, let startedAt) where activeVariant == variant:
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+                HStack(alignment: .top, spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Loading model (\(elapsed)s)...")
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                        Text("First load optimizes for GPU (~20s); cached loads take ~1–2s.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Cancel") {
+                        localModels.cancelActiveOperation()
+                    }
+                    .controlSize(.small)
+                }
             }
         default:
             if case .failed(let message) = localModels.status {
