@@ -7,6 +7,7 @@ final class AppContainer {
     let keychain = KeychainStore()
     let permissions = PermissionsManager()
     let launchAtLogin = LaunchAtLoginManager()
+    let localModels = LocalModelManager()
     let controller: DictationSessionController
     let hotkeyMonitor: GlobalHotkeyMonitor
     let hudController: FloatingHUDController
@@ -14,7 +15,10 @@ final class AppContainer {
     init() {
         let controller = DictationSessionController(
             recorder: MicrophoneAudioRecorder(),
-            provider: GeminiTranscriptionProvider(),
+            provider: RoutingTranscriptionProvider(
+                gemini: GeminiTranscriptionProvider(),
+                local: WhisperKitTranscriptionProvider(localModels: localModels)
+            ),
             injector: PasteInjector(),
             apiKeyReader: keychain,
             settingsStore: SettingsStore(),
@@ -67,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller: container.controller,
             permissions: container.permissions,
             launchAtLogin: container.launchAtLogin,
+            localModels: container.localModels,
             keychain: container.keychain,
             onHotkeyChanged: { [weak self] newBinding in
                 self?.container.hotkeyMonitor.updateBinding(newBinding)
@@ -77,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Gispr"
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 540, height: 480))
+        window.setContentSize(NSSize(width: 560, height: 560))
         window.center()
 
         let controller = NSWindowController(window: window)
@@ -95,6 +100,7 @@ struct GisprApp: App {
             MenuBarView(
                 controller: appDelegate.container.controller,
                 permissions: appDelegate.container.permissions,
+                localModels: appDelegate.container.localModels,
                 keychain: appDelegate.container.keychain,
                 openSettingsWindow: {
                     appDelegate.showMainWindow()

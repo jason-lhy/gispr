@@ -7,6 +7,7 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Hold the trigger key (`Right Option` by default) to record, release to transcribe and paste into the active app.
 - Double-tap the trigger key for hands-free recording. Press the key again to stop, or press `Esc` to cancel.
 - Supports `gemini-transcribe-1` (`SMART` mode for disfluency cleanup and custom vocabulary) plus `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-2.5-flash`, or a custom model ID.
+- Optional local Apple Silicon transcription via `WhisperKit` (`Large v3 Turbo 632 MB`, `954 MB`, `Small 216 MB`, `Base`) with one-click switching between `Gemini`, `Auto` (Gemini with local fallback), and `Local` in the menu bar. Local models are stored under `~/Library/Application Support/Gispr/Models/`.
 - Mixed Chinese and English transcription without translation.
 - Non-activating floating HUD pill with live microphone level bars and elapsed time.
 - Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.

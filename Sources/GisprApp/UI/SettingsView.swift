@@ -6,6 +6,7 @@ struct SettingsView: View {
     let controller: DictationSessionController
     let permissions: PermissionsManager
     let launchAtLogin: LaunchAtLoginManager
+    let localModels: LocalModelManager
     let keychain: KeychainStore
     let onHotkeyChanged: (HotkeyBinding) -> Void
 
@@ -32,7 +33,7 @@ struct SettingsView: View {
                 .tabItem { Label("History", systemImage: "clock") }
         }
         .padding(16)
-        .frame(width: 540, height: 480)
+        .frame(width: 560, height: 560)
         .onAppear {
             if apiKeyDraft.isEmpty {
                 apiKeyDraft = keychain.cachedKeychainKey ?? ""
@@ -41,6 +42,7 @@ struct SettingsView: View {
             customModelDraft = controller.settings.customModelID
             permissions.refresh()
             launchAtLogin.refresh()
+            localModels.refreshDownloadedModels()
         }
         .onChange(of: keychain.cachedKeychainKey) { _, newValue in
             if apiKeyDraft.isEmpty, let newValue {
@@ -51,6 +53,17 @@ struct SettingsView: View {
 
     private var apiAndModelTab: some View {
         Form {
+            Section("Engine") {
+                Picker("Mode", selection: engineModeBinding) {
+                    ForEach(TranscriptionEngineMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                Text(controller.settings.engineMode.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Gemini API key") {
                 SecureField("Paste Gemini API key", text: $apiKeyDraft)
                 HStack {
@@ -106,8 +119,89 @@ struct SettingsView: View {
                     }
                 }
             }
+
+            Section("Local model (WhisperKit)") {
+                Picker("Model", selection: localModelPresetBinding) {
+                    ForEach(LocalWhisperModelPreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                Text(controller.settings.localModelPreset.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                localModelStatusRow
+            }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var localModelStatusRow: some View {
+        let variant = controller.settings.localModelPreset.variantID
+        let downloaded = localModels.isDownloaded(variant)
+        let loaded = localModels.isLoaded(variant)
+
+        switch localModels.status {
+        case .downloading(let activeVariant, let progress) where activeVariant == variant:
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: progress)
+                Text(String(format: "Downloading %.0f%%...", progress * 100))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .loading(let activeVariant) where activeVariant == variant:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Loading model into Core ML / Neural Engine...")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        default:
+            if case .failed(let message) = localModels.status {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                if !downloaded {
+                    Button("Download & Load") {
+                        Task { await localModels.downloadAndLoad(variant: variant) }
+                    }
+                    .disabled(localModels.isBusy)
+                } else if !loaded {
+                    Button("Load into RAM") {
+                        Task { await localModels.loadSelected(variant: variant) }
+                    }
+                    .disabled(localModels.isBusy)
+                } else {
+                    Button("Unload RAM") {
+                        Task { await localModels.unloadModel() }
+                    }
+                    .disabled(localModels.isBusy)
+                }
+
+                if downloaded {
+                    Button("Delete", role: .destructive) {
+                        Task { await localModels.deleteModel(variant: variant) }
+                    }
+                    .disabled(localModels.isBusy)
+                }
+
+                Spacer()
+                Text(localModelBadgeText(downloaded: downloaded, loaded: loaded))
+                    .font(.caption)
+                    .foregroundStyle(loaded ? .green : .secondary)
+            }
+        }
+    }
+
+    private func localModelBadgeText(downloaded: Bool, loaded: Bool) -> String {
+        if loaded { return "Loaded" }
+        if downloaded { return "Downloaded" }
+        return "Not downloaded"
     }
 
     private var dictationTab: some View {
@@ -248,6 +342,8 @@ struct SettingsView: View {
                             .textSelection(.enabled)
                         HStack(spacing: 10) {
                             Text(entry.createdAt, style: .time)
+                            Text(entry.backend == .local ? "Local" : "Gemini")
+                                .fontWeight(.medium)
                             Text(entry.modelID)
                             Text(String(format: "%.1fs audio", entry.audioDurationSeconds))
                             Text(String(format: "%.2fs latency", entry.latencySeconds))
@@ -293,6 +389,26 @@ struct SettingsView: View {
             Button("Open Settings", action: settingsAction)
         }
         .padding(.vertical, 4)
+    }
+
+    private var engineModeBinding: Binding<TranscriptionEngineMode> {
+        Binding(
+            get: { controller.settings.engineMode },
+            set: { newValue in
+                controller.setEngineMode(newValue)
+            }
+        )
+    }
+
+    private var localModelPresetBinding: Binding<LocalWhisperModelPreset> {
+        Binding(
+            get: { controller.settings.localModelPreset },
+            set: { newValue in
+                var updated = controller.settings
+                updated.localModelPreset = newValue
+                controller.updateSettings(updated)
+            }
+        )
     }
 
     private var modelPresetBinding: Binding<GeminiModelPreset> {

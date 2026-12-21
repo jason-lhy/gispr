@@ -11,11 +11,17 @@ let package = Package(
         .library(name: "GisprCore", targets: ["GisprCore"]),
         .executable(name: "GisprApp", targets: ["GisprApp"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.2.0"),
+    ],
     targets: [
         .target(name: "GisprCore"),
         .executableTarget(
             name: "GisprApp",
-            dependencies: ["GisprCore"]
+            dependencies: [
+                "GisprCore",
+                .product(name: "WhisperKit", package: "argmax-oss-swift"),
+            ]
         ),
         .testTarget(
             name: "GisprCoreTests",
