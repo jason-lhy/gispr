@@ -5,6 +5,7 @@ public protocol MeetingAudioCaptureProtocol: Sendable {
     func startCapture(
         outputDirectory: URL,
         captureSystemAudio: Bool,
+        preferredDeviceUID: String?,
         onLevels: @escaping @Sendable (Float, Float) -> Void
     ) async throws
     func stopCapture() async throws -> [MeetingChunk]
@@ -19,6 +20,9 @@ public final class MeetingSessionController {
     public private(set) var micLevel: Float = 0
     public private(set) var systemAudioLevel: Float = 0
     public var captureSystemAudio = true
+    public var selectedTemplate: MeetingSummaryTemplate = .general
+    public private(set) var isAskingQuestion = false
+    public private(set) var askErrorMessage: String?
 
     private let capture: MeetingAudioCaptureProtocol
     private let aiService: MeetingAIService
@@ -27,6 +31,7 @@ public final class MeetingSessionController {
     private let settingsProvider: @MainActor () -> AppSettings
     private let store: MeetingStorage
     private let summaryModelID: String
+    private let askModelID: String
 
     private var activeMeetingID: UUID?
 
@@ -37,7 +42,8 @@ public final class MeetingSessionController {
         apiKeyReader: APIKeyReader,
         settingsProvider: @escaping @MainActor () -> AppSettings,
         store: MeetingStorage,
-        summaryModelID: String = "gemini-3.5-flash"
+        summaryModelID: String = "gemini-3.5-flash",
+        askModelID: String = "gemini-3.5-flash-lite"
     ) {
         self.capture = capture
         self.aiService = aiService
@@ -46,6 +52,7 @@ public final class MeetingSessionController {
         self.settingsProvider = settingsProvider
         self.store = store
         self.summaryModelID = summaryModelID
+        self.askModelID = askModelID
         self.meetings = store.loadAll()
     }
 
@@ -59,7 +66,11 @@ public final class MeetingSessionController {
         return false
     }
 
-    public func startMeeting(title: String? = nil) async {
+    public func startMeeting(
+        title: String? = nil,
+        template: MeetingSummaryTemplate? = nil,
+        microphoneName: String = ""
+    ) async {
         switch state {
         case .recording, .processing:
             return
@@ -69,22 +80,27 @@ public final class MeetingSessionController {
 
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedTitle = trimmed.isEmpty ? Self.defaultTitle(for: Date()) : trimmed
+        let resolvedTemplate = template ?? selectedTemplate
         let meetingID = UUID()
         let includeSystem = captureSystemAudio
         let outputDir = store.audioDirectory(for: meetingID)
+        let preferredDeviceUID = settingsProvider().preferredMicrophoneUID
 
         let record = MeetingRecord(
             id: meetingID,
             title: resolvedTitle,
             createdAt: Date(),
             captureSystemAudio: includeSystem,
+            microphoneName: microphoneName,
+            summaryTemplate: resolvedTemplate,
             status: .recording
         )
 
         do {
             try await capture.startCapture(
                 outputDirectory: outputDir,
-                captureSystemAudio: includeSystem
+                captureSystemAudio: includeSystem,
+                preferredDeviceUID: preferredDeviceUID
             ) { [weak self] mic, system in
                 Task { @MainActor [weak self] in
                     guard let self, self.isRecording else { return }
@@ -172,7 +188,10 @@ public final class MeetingSessionController {
         await processRecord(record)
     }
 
-    public func regenerateSummary(meetingID: UUID) async {
+    public func regenerateSummary(
+        meetingID: UUID,
+        template: MeetingSummaryTemplate? = nil
+    ) async {
         guard !isRecording, !isProcessing,
               var record = meetings.first(where: { $0.id == meetingID }),
               !record.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -185,14 +204,17 @@ public final class MeetingSessionController {
             return
         }
 
+        let resolvedTemplate = template ?? record.summaryTemplate
         state = .processing(meetingID: meetingID, stage: .summarizing)
         do {
             let summary = try await aiService.summarizeMeeting(
                 title: record.title,
                 transcript: record.transcript,
+                template: resolvedTemplate,
                 modelID: summaryModelID,
                 apiKey: apiKey
             )
+            record.summaryTemplate = resolvedTemplate
             record.summaryMarkdown = summary
             record.summaryModelID = summaryModelID
             record.status = .completed
@@ -201,6 +223,66 @@ public final class MeetingSessionController {
         } catch {
             markFailed(meetingID: meetingID, message: error.localizedDescription)
         }
+    }
+
+    public func askMeeting(meetingID: UUID, question: String) async {
+        let trimmedQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuestion.isEmpty,
+              !isAskingQuestion,
+              var record = meetings.first(where: { $0.id == meetingID }) else {
+            return
+        }
+        guard !record.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            askErrorMessage = "No transcript available to query yet."
+            return
+        }
+
+        let apiKey = (apiKeyReader.readAPIKey() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            askErrorMessage = TranscriptionError.missingAPIKey.localizedDescription
+            return
+        }
+
+        isAskingQuestion = true
+        askErrorMessage = nil
+        defer { isAskingQuestion = false }
+
+        do {
+            let answer = try await aiService.askMeeting(
+                title: record.title,
+                transcript: record.transcript,
+                question: trimmedQuestion,
+                history: record.qaEntries,
+                modelID: askModelID,
+                apiKey: apiKey
+            )
+            record.qaEntries.append(
+                MeetingQAEntry(
+                    question: trimmedQuestion,
+                    answer: answer,
+                    modelID: askModelID
+                )
+            )
+            saveRecord(record)
+        } catch {
+            askErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func clearAskError() {
+        askErrorMessage = nil
+    }
+
+    public func toggleSummaryTask(meetingID: UUID, taskIndex: Int) {
+        guard var record = meetings.first(where: { $0.id == meetingID }) else { return }
+        let updatedMarkdown = MeetingRecord.togglingTaskCheckbox(in: record.summaryMarkdown, atTaskIndex: taskIndex)
+        guard updatedMarkdown != record.summaryMarkdown else { return }
+        record.summaryMarkdown = updatedMarkdown
+        saveRecord(record)
+    }
+
+    public func audioDirectoryURL(for meetingID: UUID) -> URL {
+        store.audioDirectory(for: meetingID)
     }
 
     public func renameMeeting(id: UUID, title: String) {
@@ -295,6 +377,7 @@ public final class MeetingSessionController {
             let summary = try await aiService.summarizeMeeting(
                 title: record.title,
                 transcript: fullTranscript,
+                template: record.summaryTemplate,
                 modelID: summaryModelID,
                 apiKey: apiKey
             )

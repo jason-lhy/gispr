@@ -142,10 +142,76 @@ struct MeetingSessionControllerTests {
         #expect(record.transcript == "Local meeting transcript")
         #expect(record.status == .completed)
     }
+
+    @Test func templatesAskMeetingTaskToggleAndLegacyDecode() async throws {
+        let legacyJSON = """
+        {
+          "id": "22222222-2222-2222-2222-222222222222",
+          "title": "Old Meeting",
+          "createdAt": "2026-12-20T01:00:00Z",
+          "durationSeconds": 60,
+          "captureSystemAudio": true,
+          "chunks": [],
+          "transcript": "Hello",
+          "summaryMarkdown": "### Action Items\\n- [ ] Ship v2\\n- [x] Sign app",
+          "transcriptModelID": "gemini-transcribe-1",
+          "summaryModelID": "gemini-3.5-flash",
+          "status": { "completed": {} }
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacy = try decoder.decode(MeetingRecord.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.summaryTemplate == .general)
+        #expect(legacy.microphoneName.isEmpty)
+        #expect(legacy.qaEntries.isEmpty)
+
+        let toggled = MeetingRecord.togglingTaskCheckbox(in: legacy.summaryMarkdown, atTaskIndex: 0)
+        #expect(toggled.contains("- [x] Ship v2"))
+        #expect(toggled.contains("- [x] Sign app"))
+        let toggledBack = MeetingRecord.togglingTaskCheckbox(in: toggled, atTaskIndex: 1)
+        #expect(toggledBack.contains("- [ ] Sign app"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-meet-qa-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingStore(directory: dir)
+        let capture = FakeMeetingCapture(chunksToReturn: [
+            MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 20),
+        ])
+        let ai = FakeMeetingAI(chunkTexts: ["Speaker 1: Launch Friday."], summary: "### Action Items\n- [ ] Launch Friday")
+        let controller = MeetingSessionController(
+            capture: capture,
+            aiService: ai,
+            apiKeyReader: TestKeyReader(key: "key-123"),
+            settingsProvider: { AppSettings(preferredMicrophoneUID: "RazerUID") },
+            store: store
+        )
+
+        await controller.startMeeting(title: "Sync", template: .oneOnOne, microphoneName: "Razer Seiren V3 Mini")
+        #expect(capture.lastPreferredDeviceUID == "RazerUID")
+        await controller.stopAndProcessMeeting()
+
+        let recordID = controller.meetings.first!.id
+        #expect(controller.meetings.first!.summaryTemplate == .oneOnOne)
+        #expect(controller.meetings.first!.microphoneName == "Razer Seiren V3 Mini")
+
+        controller.toggleSummaryTask(meetingID: recordID, taskIndex: 0)
+        #expect(controller.meetings.first!.summaryMarkdown.contains("- [x] Launch Friday"))
+
+        await controller.regenerateSummary(meetingID: recordID, template: .retro)
+        #expect(controller.meetings.first!.summaryTemplate == .retro)
+        #expect(ai.lastTemplate == .retro)
+
+        await controller.askMeeting(meetingID: recordID, question: "When is launch?")
+        #expect(controller.meetings.first!.qaEntries.count == 1)
+        #expect(controller.meetings.first!.qaEntries[0].answer == "Answer for: When is launch?")
+        #expect(controller.meetings.first!.exportMarkdown().contains("## Q&A"))
+    }
 }
 
 private final class FakeMeetingCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
     let chunksToReturn: [MeetingChunk]
+    var lastPreferredDeviceUID: String?
 
     init(chunksToReturn: [MeetingChunk]) {
         self.chunksToReturn = chunksToReturn
@@ -154,8 +220,10 @@ private final class FakeMeetingCapture: MeetingAudioCaptureProtocol, @unchecked 
     func startCapture(
         outputDirectory: URL,
         captureSystemAudio: Bool,
+        preferredDeviceUID: String?,
         onLevels: @escaping @Sendable (Float, Float) -> Void
     ) async throws {
+        lastPreferredDeviceUID = preferredDeviceUID
         onLevels(0.5, 0.3)
     }
 
@@ -171,6 +239,7 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     var summary: String
     var shouldFailTranscribe = false
     var transcribeCallCount = 0
+    var lastTemplate: MeetingSummaryTemplate?
     private var chunkCallIndex = 0
 
     init(chunkTexts: [String], summary: String) {
@@ -188,8 +257,26 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
         return text
     }
 
-    func summarizeMeeting(title: String, transcript: String, modelID: String, apiKey: String) async throws -> String {
-        summary
+    func summarizeMeeting(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate,
+        modelID: String,
+        apiKey: String
+    ) async throws -> String {
+        lastTemplate = template
+        return summary
+    }
+
+    func askMeeting(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String
+    ) async throws -> String {
+        "Answer for: \(question)"
     }
 }
 

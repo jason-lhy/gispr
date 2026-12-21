@@ -11,6 +11,16 @@ public protocol MeetingAIService: Sendable {
     func summarizeMeeting(
         title: String,
         transcript: String,
+        template: MeetingSummaryTemplate,
+        modelID: String,
+        apiKey: String
+    ) async throws -> String
+
+    func askMeeting(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
         modelID: String,
         apiKey: String
     ) async throws -> String
@@ -140,6 +150,7 @@ public struct GeminiMeetingService: MeetingAIService {
     public func summarizeMeeting(
         title: String,
         transcript: String,
+        template: MeetingSummaryTemplate = .general,
         modelID: String,
         apiKey: String
     ) async throws -> String {
@@ -152,11 +163,9 @@ public struct GeminiMeetingService: MeetingAIService {
         let systemPrompt = """
         You write concise, factual meeting notes in Markdown.
         Match the primary language of the transcript (Chinese, English, or bilingual).
+        Template: \(template.displayName)
         Use these headings only when relevant:
-        ### Summary
-        ### Key Decisions
-        ### Action Items
-        ### Open Questions
+        \(template.sectionInstructions)
         Use Markdown task checkboxes (`- [ ]`) for action items and include owners or due dates only if stated in the transcript.
         Do not invent facts or omit concrete commitments.
         """
@@ -184,6 +193,80 @@ public struct GeminiMeetingService: MeetingAIService {
             timeout: 180
         )
         return TextPostProcessor.clean(text)
+    }
+
+    public func askMeeting(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String
+    ) async throws -> String {
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
+        let cleanTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTranscript.isEmpty else {
+            throw TranscriptionError.emptyTranscript
+        }
+        let cleanQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuestion.isEmpty else {
+            throw TranscriptionError.badRequest("Question cannot be empty.")
+        }
+
+        let systemPrompt = """
+        You answer questions strictly grounded in the provided meeting transcript.
+        Match the language of the user's question (Chinese, English, or bilingual).
+        If the transcript does not contain the answer, say so clearly without inventing facts.
+        Keep answers concise and well-structured.
+        """
+
+        var promptParts: [String] = [
+            "Meeting title: \(title)",
+            "",
+            "Transcript:",
+            cleanTranscript,
+        ]
+
+        let recentHistory = history.suffix(6)
+        if !recentHistory.isEmpty {
+            promptParts.append("")
+            promptParts.append("Prior Q&A:")
+            for item in recentHistory {
+                promptParts.append("Q: \(item.question)")
+                promptParts.append("A: \(item.answer)")
+            }
+        }
+
+        promptParts.append("")
+        promptParts.append("Question: \(cleanQuestion)")
+
+        let body: [String: Any] = [
+            "systemInstruction": [
+                "parts": [["text": systemPrompt]],
+            ],
+            "contents": [
+                [
+                    "parts": [
+                        ["text": promptParts.joined(separator: "\n")],
+                    ],
+                ],
+            ],
+            "generationConfig": [
+                "temperature": 0.1,
+            ],
+        ]
+
+        let text = try await client.generateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 60
+        )
+        let cleaned = TextPostProcessor.clean(text)
+        guard !cleaned.isEmpty else {
+            throw TranscriptionError.emptyTranscript
+        }
+        return cleaned
     }
 
     private func uploadAudioResumable(

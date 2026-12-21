@@ -1,5 +1,78 @@
 import Foundation
 
+public enum MeetingSummaryTemplate: String, CaseIterable, Codable, Equatable, Hashable, Identifiable, Sendable {
+    case general
+    case oneOnOne
+    case interview
+    case retro
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .general: "General"
+        case .oneOnOne: "1-on-1"
+        case .interview: "Interview"
+        case .retro: "Retro"
+        }
+    }
+
+    public var sectionInstructions: String {
+        switch self {
+        case .general:
+            """
+            ### Summary
+            ### Key Decisions
+            ### Action Items
+            ### Open Questions
+            """
+        case .oneOnOne:
+            """
+            ### Highlights & Check-in
+            ### Feedback & Growth
+            ### Action Items
+            ### Next Topics
+            """
+        case .interview:
+            """
+            ### Candidate Overview
+            ### Strong Signals
+            ### Risks & Concerns
+            ### Recommendation
+            """
+        case .retro:
+            """
+            ### Summary
+            ### What Went Well
+            ### What Needs Work
+            ### Action Items
+            """
+        }
+    }
+}
+
+public struct MeetingQAEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public let question: String
+    public let answer: String
+    public let createdAt: Date
+    public let modelID: String
+
+    public init(
+        id: UUID = UUID(),
+        question: String,
+        answer: String,
+        createdAt: Date = Date(),
+        modelID: String = ""
+    ) {
+        self.id = id
+        self.question = question
+        self.answer = answer
+        self.createdAt = createdAt
+        self.modelID = modelID
+    }
+}
+
 public enum MeetingProcessingStage: Equatable, Sendable {
     case transcribing(chunkIndex: Int, totalChunks: Int)
     case summarizing
@@ -53,11 +126,14 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
     public let createdAt: Date
     public var durationSeconds: TimeInterval
     public var captureSystemAudio: Bool
+    public var microphoneName: String
+    public var summaryTemplate: MeetingSummaryTemplate
     public var chunks: [MeetingChunk]
     public var transcript: String
     public var summaryMarkdown: String
     public var transcriptModelID: String
     public var summaryModelID: String
+    public var qaEntries: [MeetingQAEntry]
     public var status: MeetingRecordStatus
 
     public init(
@@ -66,11 +142,14 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         createdAt: Date = Date(),
         durationSeconds: TimeInterval = 0,
         captureSystemAudio: Bool = true,
+        microphoneName: String = "",
+        summaryTemplate: MeetingSummaryTemplate = .general,
         chunks: [MeetingChunk] = [],
         transcript: String = "",
         summaryMarkdown: String = "",
         transcriptModelID: String = "",
         summaryModelID: String = "",
+        qaEntries: [MeetingQAEntry] = [],
         status: MeetingRecordStatus = .recording
     ) {
         self.id = id
@@ -78,12 +157,50 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.createdAt = createdAt
         self.durationSeconds = durationSeconds
         self.captureSystemAudio = captureSystemAudio
+        self.microphoneName = microphoneName
+        self.summaryTemplate = summaryTemplate
         self.chunks = chunks
         self.transcript = transcript
         self.summaryMarkdown = summaryMarkdown
         self.transcriptModelID = transcriptModelID
         self.summaryModelID = summaryModelID
+        self.qaEntries = qaEntries
         self.status = status
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case createdAt
+        case durationSeconds
+        case captureSystemAudio
+        case microphoneName
+        case summaryTemplate
+        case chunks
+        case transcript
+        case summaryMarkdown
+        case transcriptModelID
+        case summaryModelID
+        case qaEntries
+        case status
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.createdAt = try container.decode(Date.self, forKey: .createdAt)
+        self.durationSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .durationSeconds) ?? 0
+        self.captureSystemAudio = try container.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? true
+        self.microphoneName = try container.decodeIfPresent(String.self, forKey: .microphoneName) ?? ""
+        self.summaryTemplate = try container.decodeIfPresent(MeetingSummaryTemplate.self, forKey: .summaryTemplate) ?? .general
+        self.chunks = try container.decodeIfPresent([MeetingChunk].self, forKey: .chunks) ?? []
+        self.transcript = try container.decodeIfPresent(String.self, forKey: .transcript) ?? ""
+        self.summaryMarkdown = try container.decodeIfPresent(String.self, forKey: .summaryMarkdown) ?? ""
+        self.transcriptModelID = try container.decodeIfPresent(String.self, forKey: .transcriptModelID) ?? ""
+        self.summaryModelID = try container.decodeIfPresent(String.self, forKey: .summaryModelID) ?? ""
+        self.qaEntries = try container.decodeIfPresent([MeetingQAEntry].self, forKey: .qaEntries) ?? []
+        self.status = try container.decodeIfPresent(MeetingRecordStatus.self, forKey: .status) ?? .completed
     }
 
     public func exportMarkdown() -> String {
@@ -99,8 +216,12 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
             "- Date: \(dateString)",
             "- Duration: \(durationLabel)",
             "- Audio: \(audioMode)",
+            "- Template: \(summaryTemplate.displayName)",
         ]
 
+        if !microphoneName.isEmpty {
+            sections.append("- Microphone: \(microphoneName)")
+        }
         if !transcriptModelID.isEmpty {
             sections.append("- Transcript model: `\(transcriptModelID)`")
         }
@@ -115,6 +236,17 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
             sections.append(summaryMarkdown.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
+        if !qaEntries.isEmpty {
+            sections.append("")
+            sections.append("## Q&A")
+            for entry in qaEntries {
+                sections.append("")
+                sections.append("**Q:** \(entry.question)")
+                sections.append("")
+                sections.append(entry.answer)
+            }
+        }
+
         if !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             sections.append("")
             sections.append("## Transcript")
@@ -124,6 +256,34 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
 
         sections.append("")
         return sections.joined(separator: "\n")
+    }
+
+    public static func togglingTaskCheckbox(in markdown: String, atTaskIndex targetIndex: Int) -> String {
+        var lines = markdown.components(separatedBy: "\n")
+        var currentTaskIndex = 0
+
+        for idx in lines.indices {
+            let line = lines[idx]
+            let leadingSpaces = line.prefix { $0 == " " || $0 == "\t" }
+            let trimmed = line.dropFirst(leadingSpaces.count)
+
+            let isUnchecked = trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ")
+            let isCheckedLower = trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("* [x] ")
+            let isCheckedUpper = trimmed.hasPrefix("- [X] ") || trimmed.hasPrefix("* [X] ")
+
+            guard isUnchecked || isCheckedLower || isCheckedUpper else { continue }
+
+            if currentTaskIndex == targetIndex {
+                let bullet = trimmed.prefix(1)
+                let rest = trimmed.dropFirst(6)
+                let toggled = isUnchecked ? "[x]" : "[ ]"
+                lines[idx] = "\(leadingSpaces)\(bullet) \(toggled) \(rest)"
+                break
+            }
+            currentTaskIndex += 1
+        }
+
+        return lines.joined(separator: "\n")
     }
 
     public static func formatDuration(_ seconds: TimeInterval) -> String {

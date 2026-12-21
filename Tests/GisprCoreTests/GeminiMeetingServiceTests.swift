@@ -127,11 +127,43 @@ struct GeminiMeetingServiceTests {
         let summary = try await service.summarizeMeeting(
             title: "Weekly Sync",
             transcript: "Speaker 1: Let's ship v2.",
+            template: .retro,
             modelID: "gemini-3.5-flash",
             apiKey: "test-key"
         )
 
         #expect(summary == "### Summary\nAgreed to ship v2.")
         #expect(log.all[0].url?.absoluteString.contains("/models/gemini-3.5-flash:generateContent") == true)
+        let reqBody = String(data: log.all[0].httpBody ?? Data(), encoding: .utf8) ?? ""
+        #expect(reqBody.contains("What Went Well"))
+    }
+
+    @Test func askMeetingGroundsAnswerInTranscriptAndHistory() async throws {
+        let log = RequestLog()
+        let service = GeminiMeetingService(
+            transport: { request in
+                log.append(request)
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "candidates": [["content": ["parts": [["text": "Friday at 3pm."]]]]],
+                ])
+                return (data, response)
+            }
+        )
+
+        let answer = try await service.askMeeting(
+            title: "Launch Prep",
+            transcript: "Speaker 1: Ship Friday at 3pm.",
+            question: "When do we ship?",
+            history: [MeetingQAEntry(question: "Who spoke?", answer: "Speaker 1")],
+            modelID: "gemini-3.5-flash-lite",
+            apiKey: "test-key"
+        )
+
+        #expect(answer == "Friday at 3pm.")
+        let reqBody = String(data: log.all[0].httpBody ?? Data(), encoding: .utf8) ?? ""
+        #expect(reqBody.contains("Ship Friday at 3pm."))
+        #expect(reqBody.contains("Prior Q&A:"))
+        #expect(reqBody.contains("When do we ship?"))
     }
 }
