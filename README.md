@@ -1,65 +1,121 @@
 # Gispr
 
-Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on push-to-talk and hands-free dictation. v2 adds meeting notes with `ScreenCaptureKit` system audio capture.
+Gispr is a native macOS app for voice dictation and meeting notes that uses local WhisperKit models or the Gemini API.
 
-## Features in v1
+![Gispr dictation history with local WhisperKit and Gemini transcription badges](docs/screenshots/dictation.png)
 
-- Hold the trigger key (`Right Option` by default) to record, release to transcribe and paste into the active app. Supports custom modifier keys, modifier + key combos, `F1`–`F20`, Middle Click, side mouse buttons (4/5+), and modifier + Right Click. Uses `CGEventTap` when Accessibility is granted to swallow matched combos and mouse side buttons.
-- Double-tap the trigger key for hands-free recording. Press the key again to stop, or press `Esc` to cancel.
-- Supports `gemini-transcribe-1` (`SMART` mode for disfluency cleanup and custom vocabulary) plus `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-2.5-flash`, or a custom model ID.
-- Optional local Apple Silicon transcription via `WhisperKit` (`Large v3 Turbo 632 MB`, `954 MB`, `Small 216 MB`, `Base`) with one-click switching between `Gemini`, `Auto` (Gemini with local fallback), and `Local` in the menu bar. Local models are stored under `~/Library/Application Support/Gispr/Models/`.
-- Mixed Chinese and English transcription without translation.
-- Non-activating floating HUD pill with live microphone level bars and elapsed time.
-- Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
-- Automatically pauses active system media playback when dictation starts and resumes when recording stops or cancels (configurable in **Settings**, enabled by default).
-- Supports **Snippets** (phrase expansion and recurring typo fixes), automatic Chinese-English spacing, optional trailing-period removal on short dictations, subtle start/stop/cancel sound cues, and preferred microphone selection.
-- Adapts punctuation/tone to the active app (Chat, Code, Document), supports optional Gemini Flash-Lite polishing of local transcripts, voice-editing highlighted text (**Command Mode**), focus-safe copy fallback when no text field is active, and one-click **Re-paste last dictation**.
-- Local JSON history for recent dictations in `~/Library/Application Support/Gispr/` with single-entry delete and silence filtering.
-- Retains the last failed recording in memory so transient errors can be retried in one click from the HUD, menu bar, or Dictation feed.
-- Studio Sidebar workspace UI with transparent full-size titlebar and warm stone/charcoal light & dark palettes: **Dictation** feed with search, engine filters, tactile shortcut keycaps, and floating Record pill; **Meetings**; **Vocabulary**; **Snippets**; and **Settings**.
-- Optional Launch at Login toggle powered by `SMAppService.mainApp`.
-- Opens the main window on launch and reopen, and stays running in the background with hotkeys active when the window is closed.
+## Features
 
-## Meeting Notes (v2)
+### Dictation
 
-- Captures microphone (`AVAudioEngine`, honoring the preferred microphone from **Settings**) and system audio (`ScreenCaptureKit`) simultaneously, writing 16kHz mono WAV chunks to disk every 10 minutes under `~/Library/Application Support/Gispr/Meetings/`.
-- Uploads chunks larger than 4 MB via the Gemini Files API resumable upload endpoint and deletes temporary remote files after transcription.
-- Transcribes with `gemini-transcribe-1` (`VERBATIM` + speaker diarization) and generates structured Markdown notes using selectable templates (`General`, `1-on-1`, `Interview`, `Retro`) rendered natively with interactive Action Item checkboxes.
-- Independent **Meetings** engine (`Gemini`, `Auto`, `Local`), transcription model, and summary model (`gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-helium`, `gemini-4-neon`, `gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`, or custom model ID) settings so Dictation can stay on Local WhisperKit while Meetings runs on Gemini, plus a 1-click Summary model picker directly in the Meetings toolbar.
-- Includes live meeting search, inline title renaming, Finder audio reveal, speaker-badged transcripts, and a multi-turn **Ask** Q&A panel grounded in the meeting transcript.
-- Retains saved chunks on failure for one-click retry, supports regenerating summaries with any template, and exports `.md` files (including Q&A).
-- Requires **Screen & System Audio Recording** permission in **Permissions** to capture remote participants.
+- Hold a trigger key (**Right Option** by default) to record, and release it to transcribe and paste into the active app.
+- Double-tap the trigger key for hands-free recording. Press the trigger key again to stop, or press `Esc` to cancel.
+- Bind multiple shortcuts at once, including modifier keys, modifier combos, `F1` to `F20`, middle click, and side mouse buttons.
+- Run offline on Apple Silicon with WhisperKit (`large-v3-turbo`, `small`, or `base`), or use the Gemini API.
+- Transcribe mixed Chinese and English speech in the original languages without translating.
+- Pause active system audio when dictation starts and resume playback when recording ends.
+- Apply **Vocabulary** terms and **Snippets** expansion rules after transcription.
+- Adapt punctuation and tone to chat, code, or document apps, and edit selected text by voice in Command Mode.
+- Optionally polish local transcripts with Gemini Flash-Lite when an API key is available.
+- Retry the last failed recording in one click, or copy and re-paste any previous dictation.
+
+### Meetings
+
+![Gispr Meetings summary view with template and model selectors and interactive action item checkboxes](docs/screenshots/meetings-summary.png)
+
+- Capture microphone audio with `AVAudioEngine` and system audio with `ScreenCaptureKit` at the same time.
+- Save 16 kHz mono WAV chunks every 10 minutes under `~/Library/Application Support/Gispr/Meetings/`.
+- Upload chunks larger than 4 MB through the Gemini Files API, then delete the remote file after transcription.
+- Choose independent **Gemini**, **Auto**, or **Local** engines for Dictation and Meetings from each view header.
+- Generate Markdown summaries with the **General**, **1-on-1**, **Interview**, or **Retro** template and interactive task checkboxes.
+- Switch summary models directly in the Meetings toolbar and regenerate notes to compare outputs.
+- Ask multi-turn questions about a meeting transcript with streaming replies, fenced code blocks, copy buttons, and automatic scrolling.
+- Search meetings, rename titles inline, reveal saved audio folders in Finder, and export notes as `.md` files.
+
+![Gispr Meetings Ask chat showing Markdown formatting and a copyable Slack update code block](docs/screenshots/meetings-ask.png)
+
+## Requirements
+
+- macOS 14 or newer.
+- Swift 6 toolchain (bundled with Xcode 16 or newer).
+- Apple Silicon Mac for local WhisperKit transcription.
+- A Gemini API key for cloud transcription, meeting summaries, Command Mode, and Ask chat.
+
+Swift Package Manager fetches `argmax-oss-swift` (`WhisperKit`) from `Package.swift` automatically during the first build.
 
 ## Build and run
 
-Requirements are macOS 14 or newer and Swift 6 (no external SwiftPM dependencies).
+Run the build script to compile the release app bundle and launch Gispr.
 
 ```bash
 ./scripts/build-app.sh release
 open dist/Gispr.app
 ```
 
-`build-app.sh` automatically signs with your first valid `Apple Development` or `Developer ID Application` certificate (override via `GISPR_CODESIGN_IDENTITY`) so macOS permissions remain stable across rebuilds. It falls back to ad-hoc signing when no certificate is installed.
+`scripts/build-app.sh` signs `dist/Gispr.app` with your first valid `Apple Development` or `Developer ID Application` certificate. Set `GISPR_CODESIGN_IDENTITY` to pick a specific signing identity. When no certificate exists, the script uses ad-hoc signing so macOS permission prompts reset after each rebuild.
 
-To run unit tests, build, verify signing, and run a 2-second launch smoke test:
-
-```bash
-./scripts/verify-app.sh debug
-```
-
-## Setup
+## Set up Gispr
 
 1. Open Gispr from the menu bar and select **Open Gispr...**.
-2. In **Settings**, save your Gemini API key to the macOS Keychain (or export `GEMINI_API_KEY` in the environment).
-3. Click **Test connection** to verify your key and selected model ID.
-4. In **Permissions** inside **Settings**, grant **Microphone** access for recording and **Accessibility** access for auto-paste and reliable global key monitoring.
+2. Open **Settings**.
+3. Save your Gemini API key to the macOS Keychain, or export `GEMINI_API_KEY` in your environment.
+4. Click **Test connection** to verify your key and dictation model ID.
+5. Download a WhisperKit model under **Local Model (WhisperKit)** if you want offline dictation or fallback routing.
+6. Grant **Microphone** access for recording.
+7. Grant **Accessibility** access for auto-paste and `CGEventTap` shortcut handling.
+8. Grant **Screen & System Audio Recording** access to capture remote participants in Meetings.
+
+## Configure engines and models
+
+Dictation and Meetings store separate engine and model settings. You can keep Dictation on **Local** while Meetings uses **Gemini**.
+
+| Area | Setting | Options |
+| --- | --- | --- |
+| Dictation | Engine | `Gemini`, `Auto` (Gemini with local fallback), `Local` |
+| Dictation | Gemini model | `gemini-transcribe-1`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-2.5-flash`, custom ID |
+| Dictation | Local model | `Large v3 Turbo (632 MB)`, `Large v3 Turbo (954 MB)`, `Small (216 MB)`, `Base` |
+| Meetings | Engine | `Gemini`, `Auto` (Gemini with local fallback), `Local` |
+| Meetings | Transcription model | `gemini-transcribe-1`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-2.5-flash`, custom ID |
+| Meetings | Summary model | `gemini-3.8-flash` (default), `gemini-4-hydrogen`, `gemini-helium`, `gemini-4-neon`, `gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`, custom ID |
+
+## Data storage
+
+Gispr stores all local data on your Mac under `~/Library/Application Support/Gispr/`.
+
+- `settings.json` stores your preferences, shortcuts, vocabulary, and snippets.
+- `history.json` stores your recent dictation entries.
+- `Meetings/meetings.json` stores meeting transcripts, summaries, and Ask Q&A history.
+- `Meetings/<UUID>/` stores 10-minute WAV audio chunks for each meeting.
+- `Models/` stores downloaded WhisperKit Core ML weights.
+
+Gispr stores your Gemini API key in the macOS Keychain, not in JSON files. Set `GISPR_DATA_DIR` before launch to use a different data directory.
+
+You can pass `--tab` with `dictation`, `meetings`, `meetings-ask`, `vocabulary`, `snippets`, or `settings` to open a specific view on launch.
 
 ## Architecture
 
-- `Sources/GisprCore` holds pure domain types, `HotkeyStateMachine`, `WAVEncoder`, `GeminiTranscriptionProvider`, `JSONFileStore`, and `DictationSessionController`.
-- `Sources/GisprApp` holds thin macOS adapters for `AVAudioEngine`, `NSEvent` / `CGEventTap` hotkey monitoring, `CGEvent` + `NSPasteboard` pasting, `CoreAudio` + media key playback pause/resume, Keychain storage, permissions, floating HUD panel, menu bar UI, and the Studio Sidebar SwiftUI workspace.
-- `Tests/GisprCoreTests` covers WAV encoding, hotkey transitions, Gemini request/error mapping, session lifecycle, and atomic JSON storage.
+- `Sources/GisprCore` contains pure Swift domain models, audio encoding, hotkey state machines, Gemini HTTP and SSE clients, routing, and session controllers.
+- `Sources/GisprApp` contains macOS adapters for `AVAudioEngine`, `ScreenCaptureKit`, `CGEventTap`, `CoreAudio`, Keychain, WhisperKit, and the SwiftUI views.
+- `Tests/GisprCoreTests` contains unit tests for encoding, hotkeys, Gemini parsing, storage, and session controllers.
 
-## Roadmap
+See [GLOSSARY.md](GLOSSARY.md) for domain and module definitions.
 
-- v2: System audio capture via `ScreenCaptureKit` for meetings, speaker diarization via `gemini-transcribe-1` `VERBATIM` mode, and structured meeting notes saved locally.
+## Verify changes
+
+Run unit tests, build the release bundle, check code signing, and run a 2-second visible-window smoke test.
+
+```bash
+./scripts/verify-app.sh release
+```
+
+Run only the unit test suite with Swift Package Manager.
+
+```bash
+swift test
+```
+
+At this commit, `swift test` passes 88 tests in 14 suites.
+
+## License
+
+Gispr is released under the [MIT License](LICENSE).
