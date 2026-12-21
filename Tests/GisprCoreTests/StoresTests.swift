@@ -83,4 +83,19 @@ struct StoresTests {
         #expect(loadedHistory[0].text == "Legacy note")
         #expect(loadedHistory[0].backend == .gemini)
     }
+
+    @Test func roundTripsKeyComboAndMouseButtonBindings() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-hotkey-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SettingsStore(directory: dir)
+        var settings = AppSettings()
+        settings.hotkey = .mouseButton(buttonNumber: 3, modifiers: [.option])
+        try store.save(settings)
+        #expect(store.load().hotkey == .mouseButton(buttonNumber: 3, modifiers: [.option]))
+
+        settings.hotkey = .keyCombo(keyCode: 49, modifiers: [.control, .shift])
+        try store.save(settings)
+        #expect(store.load().hotkey == .keyCombo(keyCode: 49, modifiers: [.control, .shift]))
+    }
 }
