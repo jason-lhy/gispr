@@ -68,7 +68,7 @@ struct MenuBarView: View {
                 .padding(.horizontal, 10)
             }
             .buttonStyle(.borderedProminent)
-            .tint(isRecording ? .red : .accentColor)
+            .tint(isRecording ? GisprTheme.accent : Color(hex: 0x171614))
             .disabled(isBusyProcessing)
 
             Button {
@@ -89,7 +89,7 @@ struct MenuBarView: View {
                 .padding(.horizontal, 10)
             }
             .buttonStyle(.bordered)
-            .tint(meetingController.isRecording ? .red : .secondary)
+            .tint(meetingController.isRecording ? GisprTheme.accent : .secondary)
             .disabled(meetingController.isProcessing)
 
             Divider()
@@ -99,7 +99,7 @@ struct MenuBarView: View {
             Divider()
 
             HStack {
-                Button("Settings...") {
+                Button("Open Gispr...") {
                     openSettingsWindow()
                 }
                 Spacer()
@@ -281,7 +281,7 @@ struct MenuBarView: View {
     private var statusColor: Color {
         switch controller.state {
         case .idle, .completed: .green
-        case .recording: .red
+        case .recording: GisprTheme.accent
         case .transcribing, .injecting: .blue
         case .failed: .orange
         }

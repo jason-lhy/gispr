@@ -11,8 +11,10 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Mixed Chinese and English transcription without translation.
 - Non-activating floating HUD pill with live microphone level bars and elapsed time.
 - Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
+- Automatically pauses active system media playback when dictation starts and resumes when recording stops or cancels (configurable in **Settings**, enabled by default).
 - Local JSON history for recent dictations in `~/Library/Application Support/Gispr/`.
-- Retains the last failed recording in memory so transient errors can be retried in one click from the HUD, menu bar, or History tab.
+- Retains the last failed recording in memory so transient errors can be retried in one click from the HUD, menu bar, or Dictation feed.
+- Studio Sidebar workspace UI with warm stone/charcoal light & dark palettes: **Dictation** feed with search, engine filters, tactile shortcut keycaps, and floating Record pill; **Meetings**; dedicated **Vocabulary** editor; and **Settings**.
 - Optional Launch at Login toggle powered by `SMAppService.mainApp`.
 - Opens the main window on launch and reopen, and stays running in the background with hotkeys active when the window is closed.
 
@@ -43,15 +45,15 @@ To run unit tests, build, verify signing, and run a 2-second launch smoke test:
 
 ## Setup
 
-1. Open Gispr from the menu bar and select **Settings...**.
-2. In **API & Model**, save your Gemini API key to the macOS Keychain (or export `GEMINI_API_KEY` in the environment).
+1. Open Gispr from the menu bar and select **Open Gispr...**.
+2. In **Settings**, save your Gemini API key to the macOS Keychain (or export `GEMINI_API_KEY` in the environment).
 3. Click **Test connection** to verify your key and selected model ID.
-4. In **Permissions**, grant **Microphone** access for recording and **Accessibility** access for auto-paste and reliable global key monitoring.
+4. In **Permissions** inside **Settings**, grant **Microphone** access for recording and **Accessibility** access for auto-paste and reliable global key monitoring.
 
 ## Architecture
 
 - `Sources/GisprCore` holds pure domain types, `HotkeyStateMachine`, `WAVEncoder`, `GeminiTranscriptionProvider`, `JSONFileStore`, and `DictationSessionController`.
-- `Sources/GisprApp` holds thin macOS adapters for `AVAudioEngine`, `NSEvent` hotkey monitoring, `CGEvent` + `NSPasteboard` pasting, Keychain storage, permissions, floating HUD panel, menu bar UI, and Settings UI.
+- `Sources/GisprApp` holds thin macOS adapters for `AVAudioEngine`, `NSEvent` / `CGEventTap` hotkey monitoring, `CGEvent` + `NSPasteboard` pasting, `MediaRemote` playback pause/resume, Keychain storage, permissions, floating HUD panel, menu bar UI, and the Studio Sidebar SwiftUI workspace.
 - `Tests/GisprCoreTests` covers WAV encoding, hotkey transitions, Gemini request/error mapping, session lifecycle, and atomic JSON storage.
 
 ## Roadmap

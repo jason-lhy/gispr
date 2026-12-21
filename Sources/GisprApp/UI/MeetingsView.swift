@@ -7,31 +7,48 @@ struct MeetingsView: View {
     @Bindable var meetingController: MeetingSessionController
     let permissions: PermissionsManager
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var titleDraft = ""
     @State private var selectedMeetingID: UUID?
     @State private var detailTab: DetailTab = .summary
+    @State private var didCopy = false
 
     private enum DetailTab: String, CaseIterable {
         case summary = "Summary"
         case transcript = "Transcript"
     }
 
-    var body: some View {
-        VStack(spacing: 12) {
-            recorderCard
+    private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
 
-            Divider()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Meetings")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(theme.textPrimary)
+
+            recorderBar
 
             HStack(spacing: 0) {
-                meetingsSidebar
+                meetingsList
                     .frame(width: 210)
-                Divider()
+                    .background(theme.surfaceSubtle)
+
+                Rectangle()
+                    .fill(theme.border)
+                    .frame(width: 1)
+
                 meetingDetailPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.surface)
             }
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            )
         }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
         .onAppear {
             permissions.refresh()
             if selectedMeetingID == nil {
@@ -47,7 +64,7 @@ struct MeetingsView: View {
         }
     }
 
-    private var recorderCard: some View {
+    private var recorderBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch meetingController.state {
             case .recording(_, let title, let startedAt, let includeSystem):
@@ -55,36 +72,54 @@ struct MeetingsView: View {
                     let elapsed = context.date.timeIntervalSince(startedAt)
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(.red)
+                            .fill(GisprTheme.accent)
                             .frame(width: 9, height: 9)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title)
                                 .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(theme.textPrimary)
                             Text(includeSystem ? "Recording Mic + System Audio" : "Recording Microphone only")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.textSecondary)
                         }
                         Spacer()
                         Text(MeetingRecord.formatDuration(elapsed))
                             .font(.system(size: 13, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.textPrimary)
                         Button("Cancel") {
                             Task { await meetingController.cancelMeeting() }
                         }
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        )
+                        .buttonStyle(.plain)
+
                         Button("Stop & Summarize") {
                             Task {
                                 await meetingController.stopAndProcessMeeting()
                                 selectedMeetingID = meetingController.meetings.first?.id
                             }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(GisprTheme.accent, in: RoundedRectangle(cornerRadius: 7))
+                        .buttonStyle(.plain)
                     }
                 }
 
                 HStack(spacing: 16) {
-                    levelMeter(label: "Mic", level: meetingController.micLevel, color: .accentColor)
+                    levelMeter(label: "Mic", level: meetingController.micLevel, color: theme.textPrimary)
                     if includeSystem {
-                        levelMeter(label: "System", level: meetingController.systemAudioLevel, color: .green)
+                        levelMeter(label: "System", level: meetingController.systemAudioLevel, color: theme.localBadgeText)
                     }
                 }
 
@@ -94,16 +129,30 @@ struct MeetingsView: View {
                         .controlSize(.small)
                     Text(processingLabel(stage))
                         .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.textPrimary)
                     Spacer()
                 }
 
             case .idle, .failed:
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     TextField("Meeting title (optional)", text: $titleDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        )
+
                     Toggle("System Audio", isOn: $meetingController.captureSystemAudio)
                         .toggleStyle(.checkbox)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.textSecondary)
                         .fixedSize()
+
                     Button {
                         let submittedTitle = titleDraft
                         titleDraft = ""
@@ -112,89 +161,125 @@ struct MeetingsView: View {
                             selectedMeetingID = meetingController.meetings.first?.id
                         }
                     } label: {
-                        Label("Record Meeting", systemImage: "record.circle")
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(GisprTheme.accent)
+                                .frame(width: 7, height: 7)
+                            Text("Record Meeting")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.pillText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
                 }
 
                 if case .failed(_, let message) = meetingController.state {
                     Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.dangerText)
                 }
 
                 if meetingController.captureSystemAudio && !permissions.screenRecordingAuthorized {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.caption)
+                            .foregroundStyle(theme.warningText)
+                            .font(.system(size: 11))
                         Text("Screen & System Audio permission needed to record remote participants.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
                         Spacer()
                         Button("Grant") {
                             permissions.requestScreenRecordingPermission()
                         }
-                        .controlSize(.mini)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.warningText)
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
         .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(theme.border, lineWidth: 1)
+        )
     }
 
     private func levelMeter(label: String, level: Float, color: Color) -> some View {
         HStack(spacing: 6) {
             Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.textSecondary)
                 .frame(width: 44, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.secondary.opacity(0.2))
+                        .fill(theme.borderSubtle)
                     Capsule()
                         .fill(color)
                         .frame(width: max(4, geo.size.width * CGFloat(min(1, max(0, level)))))
                         .animation(.easeOut(duration: 0.1), value: level)
                 }
             }
-            .frame(height: 6)
+            .frame(height: 5)
         }
     }
 
-    private var meetingsSidebar: some View {
+    private var meetingsList: some View {
         Group {
             if meetingController.meetings.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "waveform.and.person.filled")
-                        .font(.title2)
-                        .foregroundStyle(.tertiary)
+                        .font(.title3)
+                        .foregroundStyle(theme.textTertiary)
                     Text("No meetings yet")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(meetingController.meetings, selection: $selectedMeetingID) { meeting in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(meeting.title)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                        HStack(spacing: 6) {
-                            Text(meeting.createdAt, style: .date)
-                            Text(MeetingRecord.formatDuration(meeting.durationSeconds))
-                            Spacer()
-                            statusDot(for: meeting.status)
+                ScrollView {
+                    LazyVStack(spacing: 3) {
+                        ForEach(meetingController.meetings) { meeting in
+                            let isSelected = selectedMeeting?.id == meeting.id
+                            Button {
+                                selectedMeetingID = meeting.id
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(meeting.title)
+                                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(theme.textPrimary)
+                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(meeting.createdAt, style: .date)
+                                        Text(MeetingRecord.formatDuration(meeting.durationSeconds))
+                                            .monospacedDigit()
+                                        Spacer()
+                                        Circle()
+                                            .fill(statusColor(for: meeting.status))
+                                            .frame(width: 6, height: 6)
+                                    }
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(theme.textTertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(isSelected ? theme.selection : .clear)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 2)
-                    .tag(meeting.id)
+                    .padding(8)
                 }
-                .listStyle(.sidebar)
             }
         }
     }
@@ -202,71 +287,132 @@ struct MeetingsView: View {
     @ViewBuilder
     private var meetingDetailPane: some View {
         if let meeting = selectedMeeting {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(meeting.title)
                             .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
                             .lineLimit(1)
                         HStack(spacing: 8) {
                             Text(meeting.createdAt, style: .date)
                             Text(meeting.createdAt, style: .time)
+                                .monospacedDigit()
                             Text(MeetingRecord.formatDuration(meeting.durationSeconds))
+                                .monospacedDigit()
                             Text(meeting.captureSystemAudio ? "Mic + System" : "Mic only")
                             Text(meeting.status.label)
                                 .foregroundStyle(statusColor(for: meeting.status))
                         }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.textTertiary)
                     }
                     Spacer()
 
-                    Button("Copy") {
+                    Button(didCopy ? "Copied" : "Copy") {
                         copyMeeting(meeting)
                     }
-                    .controlSize(.small)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(didCopy ? theme.localBadgeText : theme.textSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+                    .buttonStyle(.plain)
 
                     Button("Export .md") {
                         exportMarkdown(meeting)
                     }
-                    .controlSize(.small)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+                    .buttonStyle(.plain)
 
-                    Button(role: .destructive) {
+                    Button {
                         meetingController.deleteMeeting(id: meeting.id)
                     } label: {
                         Image(systemName: "trash")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            )
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .help("Delete meeting and saved audio")
                 }
 
                 if case .failed(let errorMessage) = meeting.status {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(theme.warningText)
                         Text(errorMessage)
-                            .font(.caption)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textPrimary)
                             .lineLimit(2)
                         Spacer()
                         Button("Retry") {
                             Task { await meetingController.retryProcessing(meetingID: meeting.id) }
                         }
-                        .controlSize(.small)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.pillText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
+                        .buttonStyle(.plain)
                         .disabled(meetingController.isRecording || meetingController.isProcessing)
                     }
-                    .padding(8)
-                    .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(9)
+                    .background(theme.warningBg, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(theme.warningBorder, lineWidth: 1)
+                    )
                 }
 
                 HStack {
-                    Picker("View", selection: $detailTab) {
+                    HStack(spacing: 2) {
                         ForEach(DetailTab.allCases, id: \.self) { tab in
-                            Text(tab.rawValue).tag(tab)
+                            let isSelected = detailTab == tab
+                            Button {
+                                detailTab = tab
+                            } label: {
+                                Text(tab.rawValue)
+                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(isSelected ? theme.surface : .clear)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 190)
+                    .padding(2)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(theme.borderSubtle, lineWidth: 1)
+                    )
 
                     Spacer()
 
@@ -274,10 +420,16 @@ struct MeetingsView: View {
                         Button("Regenerate Summary") {
                             Task { await meetingController.regenerateSummary(meetingID: meeting.id) }
                         }
-                        .controlSize(.small)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.textSecondary)
+                        .buttonStyle(.plain)
                         .disabled(meetingController.isRecording || meetingController.isProcessing)
                     }
                 }
+
+                Rectangle()
+                    .fill(theme.borderSubtle)
+                    .frame(height: 1)
 
                 ScrollView {
                     let content = detailTab == .summary
@@ -285,19 +437,34 @@ struct MeetingsView: View {
                         : (meeting.transcript.isEmpty ? "No transcript yet." : meeting.transcript)
                     Text(content)
                         .font(.system(size: 13))
+                        .lineSpacing(4)
+                        .foregroundStyle(
+                            (detailTab == .summary ? meeting.summaryMarkdown.isEmpty : meeting.transcript.isEmpty)
+                            ? theme.textTertiary
+                            : theme.textPrimary
+                        )
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        .padding(.vertical, 4)
                 }
-                .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             }
-            .padding(12)
+            .padding(16)
         } else {
-            ContentUnavailableView(
-                "Select a meeting",
-                systemImage: "doc.text",
-                description: Text("Record a meeting above to capture system audio and microphone with speaker labels and a Markdown summary.")
-            )
+            VStack(spacing: 8) {
+                Image(systemName: "doc.text")
+                    .font(.title2)
+                    .foregroundStyle(theme.textTertiary)
+                Text("Select a meeting")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+                Text("Record a meeting above to capture system audio and microphone with speaker labels and a Markdown summary.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
         }
     }
 
@@ -315,18 +482,12 @@ struct MeetingsView: View {
         }
     }
 
-    private func statusDot(for status: MeetingRecordStatus) -> some View {
-        Circle()
-            .fill(statusColor(for: status))
-            .frame(width: 6, height: 6)
-    }
-
     private func statusColor(for status: MeetingRecordStatus) -> Color {
         switch status {
-        case .completed: .green
-        case .recording: .red
-        case .processing: .blue
-        case .failed: .orange
+        case .completed: theme.localBadgeText
+        case .recording: GisprTheme.accent
+        case .processing: theme.geminiBadgeText
+        case .failed: theme.warningText
         }
     }
 
@@ -336,6 +497,11 @@ struct MeetingsView: View {
             : meeting.transcript
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        didCopy = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1400))
+            didCopy = false
+        }
     }
 
     private func exportMarkdown(_ meeting: MeetingRecord) {

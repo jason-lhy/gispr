@@ -12,10 +12,13 @@ struct HotkeyRecorderView: View {
         case replacing(index: Int)
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var recordingTarget: RecordingTarget?
     @State private var hintMessage: String?
     @State private var pendingModifier: (keyCode: UInt16, kind: ModifierKind)?
     @State private var localMonitor: Any?
+
+    private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -23,18 +26,18 @@ struct HotkeyRecorderView: View {
                 let isReplacingThis = recordingTarget == .replacing(index: index)
                 HStack(spacing: 8) {
                     Text(isReplacingThis ? "Press key or mouse button..." : item.displayName)
-                        .font(.system(size: 13, weight: .medium, design: isReplacingThis ? .default : .monospaced))
-                        .foregroundStyle(isReplacingThis ? Color.accentColor : Color.primary)
+                        .font(.system(size: 12.5, weight: .medium, design: isReplacingThis ? .default : .monospaced))
+                        .foregroundStyle(isReplacingThis ? GisprTheme.accent : theme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .frame(minWidth: 200, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(isReplacingThis ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.12))
+                                .fill(isReplacingThis ? GisprTheme.accent.opacity(0.1) : theme.surfaceSubtle)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(isReplacingThis ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: 1)
+                                .strokeBorder(isReplacingThis ? GisprTheme.accent : theme.border, lineWidth: 1)
                         )
 
                     Button(isReplacingThis ? "Cancel" : "Change") {

@@ -24,7 +24,8 @@ final class AppContainer {
             injector: PasteInjector(),
             apiKeyReader: keychain,
             settingsStore: SettingsStore(),
-            historyStore: HistoryStore()
+            historyStore: HistoryStore(),
+            mediaController: SystemMediaController()
         )
         self.controller = controller
         self.meetingController = MeetingSessionController(
@@ -77,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return mainWindowController
         }
 
-        let settingsView = SettingsView(
+        let workspaceView = MainWorkspaceView(
             controller: container.controller,
             meetingController: container.meetingController,
             permissions: container.permissions,
@@ -94,12 +95,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.container.hotkeyMonitor.restartIfNeeded()
             }
         )
-        let hostingController = NSHostingController(rootView: settingsView)
+        let hostingController = NSHostingController(rootView: workspaceView)
+        hostingController.sizingOptions = []
         let window = NSWindow(contentViewController: hostingController)
         window.title = "Gispr"
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 680, height: 580))
+        window.contentMinSize = NSSize(width: 760, height: 520)
+        window.setContentSize(NSSize(width: 880, height: 580))
         window.center()
 
         let controller = NSWindowController(window: window)
