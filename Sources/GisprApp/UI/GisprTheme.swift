@@ -1,3 +1,4 @@
+import GisprCore
 import SwiftUI
 
 struct GisprTheme {
@@ -155,5 +156,43 @@ struct KeycapPill: View {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(theme.border, lineWidth: 1)
             )
+    }
+}
+
+struct EngineModeSegmentedControl: View {
+    let selected: TranscriptionEngineMode
+    let theme: GisprTheme
+    let onSelect: (TranscriptionEngineMode) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(TranscriptionEngineMode.allCases) { mode in
+                let isSelected = selected == mode
+                Button {
+                    onSelect(mode)
+                } label: {
+                    Text(mode.shortLabel)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(isSelected ? theme.surface : .clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(theme.borderSubtle, lineWidth: 1)
+        )
     }
 }

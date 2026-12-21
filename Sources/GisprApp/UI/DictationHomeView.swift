@@ -30,7 +30,13 @@ struct DictationHomeView: View {
 
                 searchAndFilterBar
                     .padding(.horizontal, 28)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, controller.history.isEmpty ? 14 : 10)
+
+                if !controller.history.isEmpty {
+                    historyMetaBar
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 10)
+                }
 
                 if let failed = controller.lastFailedDictation {
                     failedBanner(failed)
@@ -47,7 +53,7 @@ struct DictationHomeView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Text("Dictation")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(theme.textPrimary)
@@ -65,28 +71,38 @@ struct DictationHomeView: View {
 
             Spacer()
 
-            if !controller.history.isEmpty {
-                HStack(spacing: 12) {
-                    Text("\(controller.history.count) notes · \(totalCharacterCount) chars")
-                        .font(.system(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.textTertiary)
-
-                    Button("Re-paste last") {
-                        controller.repasteLastDictation()
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.textSecondary)
-                    .buttonStyle(.plain)
-
-                    Button("Clear all") {
-                        controller.clearHistory()
-                    }
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.textSecondary)
-                    .buttonStyle(.plain)
-                }
+            EngineModeSegmentedControl(
+                selected: controller.settings.engineMode,
+                theme: theme
+            ) { mode in
+                controller.setEngineMode(mode)
             }
+            .help("Dictation engine (independent from Meetings)")
+        }
+    }
+
+    private var historyMetaBar: some View {
+        HStack(spacing: 12) {
+            Text("\(controller.history.count) notes · \(totalCharacterCount) chars")
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(theme.textTertiary)
+
+            Spacer()
+
+            Button("Re-paste last") {
+                controller.repasteLastDictation()
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.textSecondary)
+            .buttonStyle(.plain)
+
+            Button("Clear all") {
+                controller.clearHistory()
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(theme.textSecondary)
+            .buttonStyle(.plain)
         }
     }
 

@@ -95,7 +95,8 @@ struct MainWorkspaceView: View {
                 .padding(.horizontal, 14)
 
             engineFooter
-                .padding(14)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
         }
     }
 
@@ -147,43 +148,7 @@ struct MainWorkspaceView: View {
     }
 
     private var engineFooter: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Dictation Engine")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(theme.textTertiary)
-
-            HStack(spacing: 2) {
-                ForEach(TranscriptionEngineMode.allCases) { mode in
-                    let isSelected = controller.settings.engineMode == mode
-                    Button {
-                        controller.setEngineMode(mode)
-                    } label: {
-                        Text(mode.shortLabel)
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(isSelected ? theme.surface : .clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(theme.borderSubtle, lineWidth: 1)
-            )
-
-            localModelStatusLine
-        }
+        localModelStatusLine
     }
 
     @ViewBuilder

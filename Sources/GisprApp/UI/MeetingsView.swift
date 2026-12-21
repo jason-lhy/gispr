@@ -88,35 +88,12 @@ struct MeetingsView: View {
     }
 
     private var meetingEngineSwitcher: some View {
-        HStack(spacing: 2) {
-            ForEach(TranscriptionEngineMode.allCases) { mode in
-                let isSelected = container.controller.settings.meetingEngineMode == mode
-                Button {
-                    container.controller.updateSettings { $0.meetingEngineMode = mode }
-                } label: {
-                    Text(mode.shortLabel)
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(isSelected ? theme.surface : .clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
+        EngineModeSegmentedControl(
+            selected: container.controller.settings.meetingEngineMode,
+            theme: theme
+        ) { mode in
+            container.controller.updateSettings { $0.meetingEngineMode = mode }
         }
-        .padding(2)
-        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(theme.borderSubtle, lineWidth: 1)
-        )
         .help("Meetings engine (independent from Dictation)")
     }
 
