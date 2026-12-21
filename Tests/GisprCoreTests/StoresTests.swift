@@ -10,11 +10,17 @@ struct StoresTests {
         let store = SettingsStore(directory: dir)
         #expect(store.load() == AppSettings())
 
+        let snippet = TextSnippet(trigger: "出发", replacement: "触发")
         let updated = AppSettings(
             modelPreset: .custom,
             customModelID: "gemini-3.5-flash-lite",
             hotkeys: [.fnKey],
             customVocabulary: ["Gispr", "ScreenCaptureKit"],
+            snippets: [snippet],
+            autoSpaceCJKAndLatin: false,
+            stripTrailingPeriodForShortText: true,
+            playSoundCues: false,
+            preferredMicrophoneUID: "BuiltInMicrophoneDevice",
             restoreClipboardAfterPaste: false,
             pauseMediaDuringDictation: false,
             maxHistoryEntries: 25
@@ -69,6 +75,11 @@ struct StoresTests {
         #expect(loadedSettings.engineMode == .geminiWithLocalFallback)
         #expect(loadedSettings.localModelPreset == .largeV3TurboCompact)
         #expect(loadedSettings.pauseMediaDuringDictation == true)
+        #expect(loadedSettings.snippets.isEmpty)
+        #expect(loadedSettings.autoSpaceCJKAndLatin == true)
+        #expect(loadedSettings.stripTrailingPeriodForShortText == false)
+        #expect(loadedSettings.playSoundCues == true)
+        #expect(loadedSettings.preferredMicrophoneUID == nil)
 
         let legacyHistory = """
         [

@@ -31,4 +31,35 @@ struct TextPostProcessorTests {
         #expect(TextPostProcessor.whisperConditioningPrompt(language: nil, vocabulary: []) == nil)
         #expect(TextPostProcessor.whisperConditioningPrompt(language: nil, vocabulary: ["Gispr"]) == "Gispr")
     }
+
+    @Test func appliesSnippetsWithWordBoundariesAndPrecedence() {
+        let snippets = [
+            TextSnippet(trigger: "ai", replacement: "AI"),
+            TextSnippet(trigger: "my email", replacement: "jason@example.com"),
+            TextSnippet(trigger: "email", replacement: "SHOULD_NOT_MATCH_SHORT"),
+            TextSnippet(trigger: "出发", replacement: "触发"),
+            TextSnippet(trigger: "off", replacement: "ON", isEnabled: false)
+        ]
+
+        let result = TextPostProcessor.format(
+            "Please send to my email about ai, off topic, 出发条件",
+            snippets: snippets
+        )
+        #expect(result == "Please send to jason@example.com about AI, off topic, 触发条件")
+    }
+
+    @Test func insertsSpacingBetweenCJKAndLatinWithoutDoubling() {
+        #expect(TextPostProcessor.format("使用Gispr2测试一下", autoSpaceCJKAndLatin: true) == "使用 Gispr2 测试一下")
+        #expect(TextPostProcessor.format("使用 Gispr 测试", autoSpaceCJKAndLatin: true) == "使用 Gispr 测试")
+    }
+
+    @Test func stripsTrailingPeriodOnlyForShortSingleSentences() {
+        #expect(TextPostProcessor.format("出发。", stripTrailingPeriodForShortText: true) == "出发")
+        #expect(TextPostProcessor.format("Sounds good.", stripTrailingPeriodForShortText: true) == "Sounds good")
+        #expect(TextPostProcessor.format("第一句。第二句。", stripTrailingPeriodForShortText: true) == "第一句。第二句。")
+        #expect(TextPostProcessor.format("Wait...", stripTrailingPeriodForShortText: true) == "Wait...")
+        #expect(TextPostProcessor.format("Check v1.0.", stripTrailingPeriodForShortText: true) == "Check v1.0.")
+        let longText = "这是一段明显超过四十个字符用来测试不会自动去掉句末句号的长句子内容需要完整保留标点。"
+        #expect(TextPostProcessor.format(longText, stripTrailingPeriodForShortText: true) == longText)
+    }
 }

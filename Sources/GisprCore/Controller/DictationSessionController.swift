@@ -25,6 +25,16 @@ public protocol MediaPlaybackControllerProtocol: Sendable {
     func resume() async
 }
 
+public enum SoundCue: Equatable, Sendable {
+    case recordingStarted
+    case recordingStopped
+    case recordingCancelled
+}
+
+public protocol SoundCuePlayerProtocol: Sendable {
+    func play(_ cue: SoundCue)
+}
+
 @MainActor
 @Observable
 public final class DictationSessionController {
@@ -41,6 +51,7 @@ public final class DictationSessionController {
     private let settingsStore: SettingsStorage
     private let historyStore: HistoryStorage
     private let mediaController: MediaPlaybackControllerProtocol?
+    private let soundPlayer: SoundCuePlayerProtocol?
     private let resetCompletedDelay: Duration
     private let resetFailedDelay: Duration
     private let minimumAudioDuration: TimeInterval
@@ -60,6 +71,7 @@ public final class DictationSessionController {
         settingsStore: SettingsStorage,
         historyStore: HistoryStorage,
         mediaController: MediaPlaybackControllerProtocol? = nil,
+        soundPlayer: SoundCuePlayerProtocol? = nil,
         resetCompletedDelay: Duration = .milliseconds(1600),
         resetFailedDelay: Duration = .milliseconds(5000),
         minimumAudioDuration: TimeInterval = 0.2,
@@ -72,6 +84,7 @@ public final class DictationSessionController {
         self.settingsStore = settingsStore
         self.historyStore = historyStore
         self.mediaController = mediaController
+        self.soundPlayer = soundPlayer
         self.resetCompletedDelay = resetCompletedDelay
         self.resetFailedDelay = resetFailedDelay
         self.minimumAudioDuration = minimumAudioDuration
@@ -114,6 +127,12 @@ public final class DictationSessionController {
     }
 
     public func cancel() {
+        let wasRecording: Bool
+        if case .recording = state {
+            wasRecording = true
+        } else {
+            wasRecording = false
+        }
         resetTask?.cancel()
         resetTask = nil
         transcriptionTask?.cancel()
@@ -122,6 +141,9 @@ public final class DictationSessionController {
         audioLevel = 0
         hotkeyMachine.reset()
         state = .idle
+        if wasRecording {
+            playCueIfEnabled(.recordingCancelled)
+        }
         resumeMediaIfNeeded()
     }
 
@@ -208,6 +230,7 @@ public final class DictationSessionController {
             }
             audioLevel = 0
             state = .recording(mode: mode, startedAt: Date())
+            playCueIfEnabled(.recordingStarted)
             beginMediaPauseIfNeeded()
         } catch {
             hotkeyMachine.reset()
@@ -229,6 +252,7 @@ public final class DictationSessionController {
         }
 
         audioLevel = 0
+        playCueIfEnabled(.recordingStopped)
 
         guard clip.durationSeconds >= minimumAudioDuration, clip.wavData.count > 44 else {
             state = .idle
@@ -273,16 +297,26 @@ public final class DictationSessionController {
                 let result = try await self.provider.transcribe(request, apiKey: apiKey)
                 guard !Task.isCancelled else { return }
 
+                let formattedText = TextPostProcessor.format(
+                    result.text,
+                    snippets: currentSettings.snippets,
+                    autoSpaceCJKAndLatin: currentSettings.autoSpaceCJKAndLatin,
+                    stripTrailingPeriodForShortText: currentSettings.stripTrailingPeriodForShortText
+                )
+                guard !formattedText.isEmpty else {
+                    throw TranscriptionError.emptyTranscript
+                }
+
                 self.lastFailedDictation = nil
-                self.state = .injecting(text: result.text)
+                self.state = .injecting(text: formattedText)
                 let outcome = await self.injector.inject(
-                    text: result.text,
+                    text: formattedText,
                     restoreClipboard: currentSettings.restoreClipboardAfterPaste
                 )
                 guard !Task.isCancelled else { return }
 
                 let entry = HistoryEntry(
-                    text: result.text,
+                    text: formattedText,
                     modelID: result.modelID,
                     backend: result.backend,
                     audioDurationSeconds: clip.durationSeconds,
@@ -301,7 +335,7 @@ public final class DictationSessionController {
                 }
 
                 self.state = .completed(
-                    text: result.text,
+                    text: formattedText,
                     copiedOnly: copiedOnly,
                     latencySeconds: result.latencySeconds,
                     backend: result.backend,
@@ -324,6 +358,11 @@ public final class DictationSessionController {
     private func hasAPIKey() -> Bool {
         guard let apiKey = apiKeyReader.readAPIKey() else { return false }
         return !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func playCueIfEnabled(_ cue: SoundCue) {
+        guard settings.playSoundCues else { return }
+        soundPlayer?.play(cue)
     }
 
     private func beginMediaPauseIfNeeded() {

@@ -391,6 +391,43 @@ struct DictationSessionControllerTests {
         #expect(controller.history.map(\.text) == ["Second"])
     }
 
+    @Test func playsSoundCuesAndAppliesFormattingRules() async {
+        let clip = AudioClip(wavData: Data(repeating: 1, count: 100), durationSeconds: 1.0)
+        let soundPlayer = FakeSoundCuePlayer()
+        let injector = FakeInjector(outcome: .pasted)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "按事件出发Gispr。", modelID: "m", latencySeconds: 0.2))),
+            injector: injector,
+            apiKey: "key-123",
+            soundPlayer: soundPlayer
+        )
+        var updated = controller.settings
+        updated.snippets = [TextSnippet(trigger: "出发", replacement: "触发")]
+        updated.autoSpaceCJKAndLatin = true
+        updated.stripTrailingPeriodForShortText = true
+        controller.updateSettings(updated)
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(soundPlayer.played == [.recordingStarted, .recordingStopped])
+        #expect(injector.injectedTexts == ["按事件触发 Gispr"])
+        #expect(controller.history.first?.text == "按事件触发 Gispr")
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 3.0))
+        controller.handleHotkeyEvent(.escapePressed)
+        #expect(soundPlayer.played == [.recordingStarted, .recordingStopped, .recordingStarted, .recordingCancelled])
+
+        updated.playSoundCues = false
+        controller.updateSettings(updated)
+        controller.handleHotkeyEvent(.hotkeyDown(at: 5.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 6.0))
+        await controller.waitForPendingWork()
+        #expect(soundPlayer.played.count == 4)
+    }
+
     private func makeController(
         recorder: AudioRecorderProtocol,
         provider: TranscriptionProvider,
@@ -398,6 +435,7 @@ struct DictationSessionControllerTests {
         apiKey: String?,
         engineMode: TranscriptionEngineMode = .geminiOnly,
         mediaController: MediaPlaybackControllerProtocol? = nil,
+        soundPlayer: SoundCuePlayerProtocol? = nil,
         pauseMediaDuringDictation: Bool = true
     ) -> DictationSessionController {
         let settingsStore = InMemorySettingsStore()
@@ -411,6 +449,7 @@ struct DictationSessionControllerTests {
             settingsStore: settingsStore,
             historyStore: InMemoryHistoryStore(),
             mediaController: mediaController,
+            soundPlayer: soundPlayer,
             resetCompletedDelay: .seconds(60),
             resetFailedDelay: .seconds(60)
         )
@@ -500,6 +539,13 @@ private final class FakeMediaController: MediaPlaybackControllerProtocol, @unche
 
     func resume() async {
         resumeCallCount += 1
+    }
+}
+
+private final class FakeSoundCuePlayer: SoundCuePlayerProtocol, @unchecked Sendable {
+    var played: [SoundCue] = []
+    func play(_ cue: SoundCue) {
+        played.append(cue)
     }
 }
 

@@ -1,5 +1,24 @@
 import Foundation
 
+public struct TextSnippet: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public var trigger: String
+    public var replacement: String
+    public var isEnabled: Bool
+
+    public init(
+        id: UUID = UUID(),
+        trigger: String,
+        replacement: String,
+        isEnabled: Bool = true
+    ) {
+        self.id = id
+        self.trigger = trigger
+        self.replacement = replacement
+        self.isEnabled = isEnabled
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var engineMode: TranscriptionEngineMode
     public var localModelPreset: LocalWhisperModelPreset
@@ -7,6 +26,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var customModelID: String
     public var hotkeys: [HotkeyBinding]
     public var customVocabulary: [String]
+    public var snippets: [TextSnippet]
+    public var autoSpaceCJKAndLatin: Bool
+    public var stripTrailingPeriodForShortText: Bool
+    public var playSoundCues: Bool
+    public var preferredMicrophoneUID: String?
     public var restoreClipboardAfterPaste: Bool
     public var pauseMediaDuringDictation: Bool
     public var maxHistoryEntries: Int
@@ -18,6 +42,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         customModelID: String = "",
         hotkeys: [HotkeyBinding] = [.rightOption],
         customVocabulary: [String] = [],
+        snippets: [TextSnippet] = [],
+        autoSpaceCJKAndLatin: Bool = true,
+        stripTrailingPeriodForShortText: Bool = false,
+        playSoundCues: Bool = true,
+        preferredMicrophoneUID: String? = nil,
         restoreClipboardAfterPaste: Bool = true,
         pauseMediaDuringDictation: Bool = true,
         maxHistoryEntries: Int = 50
@@ -28,6 +57,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.customModelID = customModelID
         self.hotkeys = Self.normalizeHotkeys(hotkeys)
         self.customVocabulary = customVocabulary
+        self.snippets = snippets
+        self.autoSpaceCJKAndLatin = autoSpaceCJKAndLatin
+        self.stripTrailingPeriodForShortText = stripTrailingPeriodForShortText
+        self.playSoundCues = playSoundCues
+        self.preferredMicrophoneUID = preferredMicrophoneUID
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
         self.pauseMediaDuringDictation = pauseMediaDuringDictation
         self.maxHistoryEntries = maxHistoryEntries
@@ -41,6 +75,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case hotkeys
         case legacyHotkey = "hotkey"
         case customVocabulary
+        case snippets
+        case autoSpaceCJKAndLatin
+        case stripTrailingPeriodForShortText
+        case playSoundCues
+        case preferredMicrophoneUID
         case restoreClipboardAfterPaste
         case pauseMediaDuringDictation
         case maxHistoryEntries
@@ -63,6 +102,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         }
 
         self.customVocabulary = try container.decodeIfPresent([String].self, forKey: .customVocabulary) ?? []
+        self.snippets = try container.decodeIfPresent([TextSnippet].self, forKey: .snippets) ?? []
+        self.autoSpaceCJKAndLatin = try container.decodeIfPresent(Bool.self, forKey: .autoSpaceCJKAndLatin) ?? true
+        self.stripTrailingPeriodForShortText = try container.decodeIfPresent(Bool.self, forKey: .stripTrailingPeriodForShortText) ?? false
+        self.playSoundCues = try container.decodeIfPresent(Bool.self, forKey: .playSoundCues) ?? true
+        self.preferredMicrophoneUID = try container.decodeIfPresent(String.self, forKey: .preferredMicrophoneUID)
         self.restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
         self.pauseMediaDuringDictation = try container.decodeIfPresent(Bool.self, forKey: .pauseMediaDuringDictation) ?? true
         self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
@@ -76,6 +120,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(customModelID, forKey: .customModelID)
         try container.encode(Self.normalizeHotkeys(hotkeys), forKey: .hotkeys)
         try container.encode(customVocabulary, forKey: .customVocabulary)
+        try container.encode(snippets, forKey: .snippets)
+        try container.encode(autoSpaceCJKAndLatin, forKey: .autoSpaceCJKAndLatin)
+        try container.encode(stripTrailingPeriodForShortText, forKey: .stripTrailingPeriodForShortText)
+        try container.encode(playSoundCues, forKey: .playSoundCues)
+        try container.encodeIfPresent(preferredMicrophoneUID, forKey: .preferredMicrophoneUID)
         try container.encode(restoreClipboardAfterPaste, forKey: .restoreClipboardAfterPaste)
         try container.encode(pauseMediaDuringDictation, forKey: .pauseMediaDuringDictation)
         try container.encode(maxHistoryEntries, forKey: .maxHistoryEntries)
