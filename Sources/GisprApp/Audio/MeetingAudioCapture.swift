@@ -175,6 +175,7 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
     func startCapture(
         outputDirectory: URL,
         captureSystemAudio: Bool,
+        preferredDeviceUID: String?,
         onLevels: @escaping @Sendable (Float, Float) -> Void
     ) async throws {
         await stopEverything(finalizeWriter: false)
@@ -195,7 +196,7 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
         }
 
         do {
-            try startMicrophone()
+            try startMicrophone(preferredDeviceUID: preferredDeviceUID)
             if captureSystemAudio {
                 try await startSystemAudio()
             }
@@ -221,9 +222,10 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
         await stopEverything(finalizeWriter: false)
     }
 
-    private func startMicrophone() throws {
+    private func startMicrophone(preferredDeviceUID: String?) throws {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
+        CoreAudioHelper.bindInputDevice(audioUnit: inputNode.audioUnit, deviceUID: preferredDeviceUID)
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw RecorderError.noInputDevice

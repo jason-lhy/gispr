@@ -228,7 +228,7 @@ struct MainWorkspaceView: View {
         case .dictation:
             DictationHomeView(controller: controller)
         case .meetings:
-            MeetingsView(meetingController: meetingController, permissions: container.permissions)
+            MeetingsView(container: container)
         case .vocabulary:
             VocabularyView(controller: controller)
         case .snippets:

@@ -188,18 +188,7 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
 
         let newEngine = AVAudioEngine()
         let inputNode = newEngine.inputNode
-        if let uid = preferredDeviceUID,
-           var targetDeviceID = AudioInputDeviceManager.deviceID(forUID: uid),
-           let audioUnit = inputNode.audioUnit {
-            AudioUnitSetProperty(
-                audioUnit,
-                kAudioOutputUnitProperty_CurrentDevice,
-                kAudioUnitScope_Global,
-                0,
-                &targetDeviceID,
-                UInt32(MemoryLayout<AudioDeviceID>.size)
-            )
-        }
+        CoreAudioHelper.bindInputDevice(audioUnit: inputNode.audioUnit, deviceUID: preferredDeviceUID)
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw RecorderError.noInputDevice

@@ -4,33 +4,52 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MeetingsView: View {
-    @Bindable var meetingController: MeetingSessionController
-    let permissions: PermissionsManager
+    let container: AppContainer
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var titleDraft = ""
+    @State private var searchText = ""
     @State private var selectedMeetingID: UUID?
     @State private var detailTab: DetailTab = .summary
+    @State private var isEditingTitle = false
+    @State private var titleEditDraft = ""
+    @State private var askQuestionDraft = ""
     @State private var didCopy = false
+    @State private var copiedQAID: UUID?
 
     private enum DetailTab: String, CaseIterable {
         case summary = "Summary"
         case transcript = "Transcript"
+        case ask = "Ask"
     }
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
+    private var meetingController: MeetingSessionController { container.meetingController }
+    private var permissions: PermissionsManager { container.permissions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Meetings")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(theme.textPrimary)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Meetings")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+
+                Spacer()
+
+                if !meetingController.meetings.isEmpty {
+                    let totalDuration = meetingController.meetings.reduce(0) { $0 + $1.durationSeconds }
+                    Text("\(meetingController.meetings.count) recordings · \(MeetingRecord.formatDuration(totalDuration))")
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textTertiary)
+                }
+            }
 
             recorderBar
 
             HStack(spacing: 0) {
-                meetingsList
-                    .frame(width: 210)
+                meetingsListPane
+                    .frame(width: 224)
                     .background(theme.surfaceSubtle)
 
                 Rectangle()
@@ -52,6 +71,7 @@ struct MeetingsView: View {
         .padding(.bottom, 24)
         .onAppear {
             permissions.refresh()
+            container.audioDevices.refresh()
             if selectedMeetingID == nil {
                 selectedMeetingID = meetingController.meetings.first?.id
             }
@@ -65,6 +85,14 @@ struct MeetingsView: View {
         }
     }
 
+    private var activeMicrophoneName: String {
+        guard let uid = container.controller.settings.preferredMicrophoneUID,
+              let device = container.audioDevices.devices.first(where: { $0.id == uid }) else {
+            return "System Default"
+        }
+        return device.name
+    }
+
     private var recorderBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch meetingController.state {
@@ -74,12 +102,12 @@ struct MeetingsView: View {
                     HStack(spacing: 10) {
                         Circle()
                             .fill(GisprTheme.accent)
-                            .frame(width: 9, height: 9)
+                            .frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(theme.textPrimary)
-                            Text(includeSystem ? "Recording Mic + System Audio" : "Recording Microphone only")
+                            Text("\(includeSystem ? "Mic + System Audio" : "Mic only") · \(activeMicrophoneName)")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(theme.textSecondary)
                         }
@@ -135,10 +163,10 @@ struct MeetingsView: View {
                 }
 
             case .idle, .failed:
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     TextField("Meeting title (optional)", text: $titleDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -148,17 +176,49 @@ struct MeetingsView: View {
                                 .strokeBorder(theme.border, lineWidth: 1)
                         )
 
-                    Toggle("System Audio", isOn: $meetingController.captureSystemAudio)
+                    Picker("", selection: Bindable(meetingController).selectedTemplate) {
+                        ForEach(MeetingSummaryTemplate.allCases) { template in
+                            Text(template.displayName).tag(template)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+
+                    HStack(spacing: 5) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(theme.localBadgeText)
+                        Text(activeMicrophoneName)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5.5)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+                    .help("Configured in Settings → Microphone")
+
+                    Toggle("System Audio", isOn: Bindable(meetingController).captureSystemAudio)
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(theme.textSecondary)
                         .fixedSize()
 
                     Button {
                         let submittedTitle = titleDraft
                         titleDraft = ""
+                        let micLabel = activeMicrophoneName
                         Task {
-                            await meetingController.startMeeting(title: submittedTitle)
+                            await meetingController.startMeeting(
+                                title: submittedTitle,
+                                template: meetingController.selectedTemplate,
+                                microphoneName: micLabel
+                            )
                             selectedMeetingID = meetingController.meetings.first?.id
                         }
                     } label: {
@@ -230,14 +290,46 @@ struct MeetingsView: View {
         }
     }
 
-    private var meetingsList: some View {
-        Group {
-            if meetingController.meetings.isEmpty {
+    private var meetingsListPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.textTertiary)
+                TextField("Search meetings...", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.textPrimary)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            )
+            .padding(9)
+
+            Rectangle()
+                .fill(theme.borderSubtle)
+                .frame(height: 1)
+
+            if filteredMeetings.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "waveform.and.person.filled")
                         .font(.title3)
                         .foregroundStyle(theme.textTertiary)
-                    Text("No meetings yet")
+                    Text(meetingController.meetings.isEmpty ? "No meetings yet" : "No matching meetings")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textSecondary)
                 }
@@ -245,26 +337,38 @@ struct MeetingsView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 3) {
-                        ForEach(meetingController.meetings) { meeting in
+                        ForEach(filteredMeetings) { meeting in
                             let isSelected = selectedMeeting?.id == meeting.id
                             Button {
                                 selectedMeetingID = meeting.id
+                                isEditingTitle = false
+                                meetingController.clearAskError()
                             } label: {
-                                VStack(alignment: .leading, spacing: 3) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     Text(meeting.title)
                                         .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                                         .foregroundStyle(theme.textPrimary)
                                         .lineLimit(1)
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: 5) {
                                         Text(meeting.createdAt, style: .date)
                                         Text(MeetingRecord.formatDuration(meeting.durationSeconds))
                                             .monospacedDigit()
+                                        Text(meeting.summaryTemplate.displayName)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(theme.textSecondary)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 4))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .strokeBorder(theme.border, lineWidth: 1)
+                                            )
                                         Spacer()
                                         Circle()
                                             .fill(statusColor(for: meeting.status))
                                             .frame(width: 6, height: 6)
                                     }
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 10))
                                     .foregroundStyle(theme.textTertiary)
                                 }
                                 .padding(.horizontal, 10)
@@ -279,7 +383,7 @@ struct MeetingsView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(8)
+                    .padding(7)
                 }
             }
         }
@@ -291,52 +395,74 @@ struct MeetingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(meeting.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(theme.textPrimary)
-                            .lineLimit(1)
-                        HStack(spacing: 8) {
+                        if isEditingTitle {
+                            TextField("Meeting title", text: $titleEditDraft)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(theme.textPrimary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                )
+                                .onSubmit {
+                                    commitTitleRename(for: meeting)
+                                }
+                        } else {
+                            HStack(spacing: 6) {
+                                Text(meeting.title)
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                    .onTapGesture {
+                                        beginTitleRename(for: meeting)
+                                    }
+
+                                Button {
+                                    beginTitleRename(for: meeting)
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(theme.textTertiary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Rename meeting")
+                            }
+                        }
+
+                        HStack(spacing: 7) {
                             Text(meeting.createdAt, style: .date)
                             Text(meeting.createdAt, style: .time)
                                 .monospacedDigit()
                             Text(MeetingRecord.formatDuration(meeting.durationSeconds))
                                 .monospacedDigit()
                             Text(meeting.captureSystemAudio ? "Mic + System" : "Mic only")
+                            if !meeting.microphoneName.isEmpty {
+                                Text(meeting.microphoneName)
+                                    .lineLimit(1)
+                            }
                             Text(meeting.status.label)
                                 .foregroundStyle(statusColor(for: meeting.status))
                         }
                         .font(.system(size: 11))
                         .foregroundStyle(theme.textTertiary)
                     }
+
                     Spacer()
 
-                    Button(didCopy ? "Copied" : "Copy") {
+                    actionButton(label: didCopy ? "Copied" : "Copy", tint: didCopy ? theme.localBadgeText : theme.textSecondary) {
                         copyMeeting(meeting)
                     }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(didCopy ? theme.localBadgeText : theme.textSecondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(theme.border, lineWidth: 1)
-                    )
-                    .buttonStyle(.plain)
 
-                    Button("Export .md") {
+                    actionButton(label: "Export .md") {
                         exportMarkdown(meeting)
                     }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(theme.textSecondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(theme.border, lineWidth: 1)
-                    )
-                    .buttonStyle(.plain)
+
+                    actionButton(label: "Audio") {
+                        revealAudioDirectory(for: meeting)
+                    }
 
                     Button {
                         meetingController.deleteMeeting(id: meeting.id)
@@ -417,14 +543,45 @@ struct MeetingsView: View {
 
                     Spacer()
 
-                    if !meeting.transcript.isEmpty {
-                        Button("Regenerate Summary") {
-                            Task { await meetingController.regenerateSummary(meetingID: meeting.id) }
+                    if detailTab == .summary, !meeting.transcript.isEmpty {
+                        HStack(spacing: 6) {
+                            Menu {
+                                ForEach(MeetingSummaryTemplate.allCases) { template in
+                                    Button(template.displayName) {
+                                        Task {
+                                            await meetingController.regenerateSummary(
+                                                meetingID: meeting.id,
+                                                template: template
+                                            )
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text("Template: \(meeting.summaryTemplate.displayName)")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(theme.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4.5)
+                                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .strokeBorder(theme.border, lineWidth: 1)
+                                    )
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .disabled(meetingController.isRecording || meetingController.isProcessing)
+
+                            actionButton(label: "Regenerate") {
+                                Task {
+                                    await meetingController.regenerateSummary(
+                                        meetingID: meeting.id,
+                                        template: meeting.summaryTemplate
+                                    )
+                                }
+                            }
+                            .disabled(meetingController.isRecording || meetingController.isProcessing)
                         }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.textSecondary)
-                        .buttonStyle(.plain)
-                        .disabled(meetingController.isRecording || meetingController.isProcessing)
                     }
                 }
 
@@ -432,22 +589,7 @@ struct MeetingsView: View {
                     .fill(theme.borderSubtle)
                     .frame(height: 1)
 
-                ScrollView {
-                    let content = detailTab == .summary
-                        ? (meeting.summaryMarkdown.isEmpty ? "No summary generated yet." : meeting.summaryMarkdown)
-                        : (meeting.transcript.isEmpty ? "No transcript yet." : meeting.transcript)
-                    Text(content)
-                        .font(.system(size: 13))
-                        .lineSpacing(4)
-                        .foregroundStyle(
-                            (detailTab == .summary ? meeting.summaryMarkdown.isEmpty : meeting.transcript.isEmpty)
-                            ? theme.textTertiary
-                            : theme.textPrimary
-                        )
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 4)
-                }
+                detailTabContent(for: meeting)
             }
             .padding(16)
         } else {
@@ -458,7 +600,7 @@ struct MeetingsView: View {
                 Text("Select a meeting")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
-                Text("Record a meeting above to capture system audio and microphone with speaker labels and a Markdown summary.")
+                Text("Record a meeting above to capture system audio and microphone with speaker labels and structured notes.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -469,9 +611,237 @@ struct MeetingsView: View {
         }
     }
 
+    @ViewBuilder
+    private func detailTabContent(for meeting: MeetingRecord) -> some View {
+        switch detailTab {
+        case .summary:
+            ScrollView {
+                if meeting.summaryMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("No summary generated yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.textTertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                } else {
+                    MeetingMarkdownView(
+                        markdown: meeting.summaryMarkdown,
+                        theme: theme,
+                        onToggleTask: { taskIndex in
+                            meetingController.toggleSummaryTask(meetingID: meeting.id, taskIndex: taskIndex)
+                        }
+                    )
+                    .padding(.vertical, 2)
+                }
+            }
+
+        case .transcript:
+            ScrollView {
+                if meeting.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("No transcript yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.textTertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                } else {
+                    MeetingTranscriptView(transcript: meeting.transcript, theme: theme)
+                        .padding(.vertical, 2)
+                }
+            }
+
+        case .ask:
+            askPane(for: meeting)
+        }
+    }
+
+    private func askPane(for meeting: MeetingRecord) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                if meeting.qaEntries.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("Ask anything about \"\(meeting.title)\"")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(theme.textPrimary)
+                        Text("Answers are grounded strictly in this meeting's transcript.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(meeting.qaEntries) { entry in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Spacer()
+                                    Text(entry.question)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(theme.textPrimary)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .background(theme.selection, in: RoundedRectangle(cornerRadius: 9))
+                                }
+
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text(entry.answer)
+                                        .font(.system(size: 13))
+                                        .lineSpacing(3.5)
+                                        .foregroundStyle(theme.textPrimary)
+                                        .textSelection(.enabled)
+
+                                    HStack {
+                                        Text(entry.createdAt, style: .time)
+                                            .font(.system(size: 10.5))
+                                            .monospacedDigit()
+                                            .foregroundStyle(theme.textTertiary)
+                                        Spacer()
+                                        Button(copiedQAID == entry.id ? "Copied" : "Copy") {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.setString(entry.answer, forType: .string)
+                                            copiedQAID = entry.id
+                                            Task { @MainActor in
+                                                try? await Task.sleep(for: .milliseconds(1400))
+                                                if copiedQAID == entry.id { copiedQAID = nil }
+                                            }
+                                        }
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(copiedQAID == entry.id ? theme.localBadgeText : theme.textSecondary)
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(11)
+                                .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                )
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            if let error = meetingController.askErrorMessage {
+                Text(error)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.dangerText)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach([
+                        "列出所有 Action Items",
+                        "有哪些未决风险或待确认问题？",
+                        "写一段发 Slack 的总结"
+                    ], id: \.self) { prompt in
+                        Button(prompt) {
+                            submitQuestion(prompt, for: meeting)
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(theme.surfaceSubtle, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        )
+                        .buttonStyle(.plain)
+                        .disabled(meetingController.isAskingQuestion)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Ask about decisions, owners, deadlines...", text: $askQuestionDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+                    .onSubmit {
+                        submitQuestion(askQuestionDraft, for: meeting)
+                    }
+
+                Button {
+                    submitQuestion(askQuestionDraft, for: meeting)
+                } label: {
+                    if meetingController.isAskingQuestion {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(theme.pillText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                    } else {
+                        Text("Ask")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.pillText)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7.5)
+                    }
+                }
+                .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 8))
+                .buttonStyle(.plain)
+                .disabled(
+                    meetingController.isAskingQuestion
+                    || askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        }
+    }
+
+    private func actionButton(label: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(tint ?? theme.textSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            )
+            .buttonStyle(.plain)
+    }
+
+    private var filteredMeetings: [MeetingRecord] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return meetingController.meetings }
+        return meetingController.meetings.filter { meeting in
+            meeting.title.lowercased().contains(query)
+                || meeting.summaryMarkdown.lowercased().contains(query)
+                || meeting.transcript.lowercased().contains(query)
+                || meeting.summaryTemplate.displayName.lowercased().contains(query)
+        }
+    }
+
     private var selectedMeeting: MeetingRecord? {
-        guard let selectedMeetingID else { return meetingController.meetings.first }
-        return meetingController.meetings.first { $0.id == selectedMeetingID }
+        guard let selectedMeetingID else { return filteredMeetings.first }
+        return filteredMeetings.first { $0.id == selectedMeetingID } ?? filteredMeetings.first
+    }
+
+    private func beginTitleRename(for meeting: MeetingRecord) {
+        titleEditDraft = meeting.title
+        isEditingTitle = true
+    }
+
+    private func commitTitleRename(for meeting: MeetingRecord) {
+        meetingController.renameMeeting(id: meeting.id, title: titleEditDraft)
+        isEditingTitle = false
+    }
+
+    private func submitQuestion(_ raw: String, for meeting: MeetingRecord) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        askQuestionDraft = ""
+        Task {
+            await meetingController.askMeeting(meetingID: meeting.id, question: trimmed)
+        }
     }
 
     private func processingLabel(_ stage: MeetingProcessingStage) -> String {
@@ -493,9 +863,15 @@ struct MeetingsView: View {
     }
 
     private func copyMeeting(_ meeting: MeetingRecord) {
-        let text = detailTab == .summary && !meeting.summaryMarkdown.isEmpty
-            ? meeting.summaryMarkdown
-            : meeting.transcript
+        let text: String
+        switch detailTab {
+        case .summary:
+            text = meeting.summaryMarkdown.isEmpty ? meeting.transcript : meeting.summaryMarkdown
+        case .transcript:
+            text = meeting.transcript
+        case .ask:
+            text = meeting.qaEntries.map { "Q: \($0.question)\n\($0.answer)" }.joined(separator: "\n\n")
+        }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         didCopy = true
@@ -514,5 +890,12 @@ struct MeetingsView: View {
         panel.nameFieldStringValue = "\(safeTitle).md"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? meeting.exportMarkdown().write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func revealAudioDirectory(for meeting: MeetingRecord) {
+        let url = meetingController.audioDirectoryURL(for: meeting.id)
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 }
