@@ -29,11 +29,11 @@ struct FloatingHUDView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                 }
-            case .completed(_, let copiedOnly, let latency):
+            case .completed(_, let copiedOnly, let latency, let backend, let usedFallback):
                 statusPill {
                     Image(systemName: copiedOnly ? "doc.on.clipboard.fill" : "checkmark.circle.fill")
                         .foregroundStyle(copiedOnly ? .yellow : .green)
-                    Text(copiedOnly ? "Copied to clipboard" : "Pasted")
+                    Text(completionLabel(copiedOnly: copiedOnly, backend: backend, usedFallback: usedFallback))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                     Text(String(format: "%.1fs", latency))
@@ -136,6 +136,16 @@ struct FloatingHUDView: View {
         let mins = seconds / 60
         let secs = seconds % 60
         return String(format: "%d:%02d", mins, secs)
+    }
+
+    private func completionLabel(copiedOnly: Bool, backend: TranscriptionBackend, usedFallback: Bool) -> String {
+        if copiedOnly {
+            return backend == .local ? "Copied (Local)" : "Copied to clipboard"
+        }
+        if usedFallback {
+            return "Pasted (Local fallback)"
+        }
+        return backend == .local ? "Pasted (Local)" : "Pasted"
     }
 }
 

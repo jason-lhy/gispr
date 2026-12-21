@@ -39,4 +39,48 @@ struct StoresTests {
         try store.clear()
         #expect(store.load().isEmpty)
     }
+
+    @Test func decodesLegacyV1SettingsAndHistoryWithoutNewFields() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-legacy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let legacySettings = """
+        {
+          "modelPreset": "flashLite",
+          "customModelID": "",
+          "hotkey": "fnKey",
+          "customVocabulary": ["Gispr"],
+          "restoreClipboardAfterPaste": false,
+          "maxHistoryEntries": 20
+        }
+        """
+        try Data(legacySettings.utf8).write(to: dir.appendingPathComponent("settings.json"))
+
+        let loadedSettings = SettingsStore(directory: dir).load()
+        #expect(loadedSettings.modelPreset == .flashLite)
+        #expect(loadedSettings.hotkey == .fnKey)
+        #expect(loadedSettings.customVocabulary == ["Gispr"])
+        #expect(loadedSettings.engineMode == .geminiWithLocalFallback)
+        #expect(loadedSettings.localModelPreset == .largeV3TurboCompact)
+
+        let legacyHistory = """
+        [
+          {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "createdAt": "2026-12-21T01:00:00Z",
+            "text": "Legacy note",
+            "modelID": "gemini-transcribe-1",
+            "audioDurationSeconds": 2.0,
+            "latencySeconds": 0.5
+          }
+        ]
+        """
+        try Data(legacyHistory.utf8).write(to: dir.appendingPathComponent("history.json"))
+
+        let loadedHistory = HistoryStore(directory: dir).load()
+        #expect(loadedHistory.count == 1)
+        #expect(loadedHistory[0].text == "Legacy note")
+        #expect(loadedHistory[0].backend == .gemini)
+    }
 }

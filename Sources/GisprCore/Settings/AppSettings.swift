@@ -1,6 +1,8 @@
 import Foundation
 
 public struct AppSettings: Codable, Equatable, Sendable {
+    public var engineMode: TranscriptionEngineMode
+    public var localModelPreset: LocalWhisperModelPreset
     public var modelPreset: GeminiModelPreset
     public var customModelID: String
     public var hotkey: HotkeyBinding
@@ -9,6 +11,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var maxHistoryEntries: Int
 
     public init(
+        engineMode: TranscriptionEngineMode = .geminiWithLocalFallback,
+        localModelPreset: LocalWhisperModelPreset = .largeV3TurboCompact,
         modelPreset: GeminiModelPreset = .transcribeSmart,
         customModelID: String = "",
         hotkey: HotkeyBinding = .rightOption,
@@ -16,12 +20,26 @@ public struct AppSettings: Codable, Equatable, Sendable {
         restoreClipboardAfterPaste: Bool = true,
         maxHistoryEntries: Int = 50
     ) {
+        self.engineMode = engineMode
+        self.localModelPreset = localModelPreset
         self.modelPreset = modelPreset
         self.customModelID = customModelID
         self.hotkey = hotkey
         self.customVocabulary = customVocabulary
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
         self.maxHistoryEntries = maxHistoryEntries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.engineMode = try container.decodeIfPresent(TranscriptionEngineMode.self, forKey: .engineMode) ?? .geminiWithLocalFallback
+        self.localModelPreset = try container.decodeIfPresent(LocalWhisperModelPreset.self, forKey: .localModelPreset) ?? .largeV3TurboCompact
+        self.modelPreset = try container.decodeIfPresent(GeminiModelPreset.self, forKey: .modelPreset) ?? .transcribeSmart
+        self.customModelID = try container.decodeIfPresent(String.self, forKey: .customModelID) ?? ""
+        self.hotkey = try container.decodeIfPresent(HotkeyBinding.self, forKey: .hotkey) ?? .rightOption
+        self.customVocabulary = try container.decodeIfPresent([String].self, forKey: .customVocabulary) ?? []
+        self.restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
+        self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
     }
 
     public var resolvedModelID: String {

@@ -116,6 +116,13 @@ public final class DictationSessionController {
         try? settingsStore.save(newSettings)
     }
 
+    public func setEngineMode(_ mode: TranscriptionEngineMode) {
+        guard settings.engineMode != mode else { return }
+        var updated = settings
+        updated.engineMode = mode
+        updateSettings(updated)
+    }
+
     public func clearHistory() {
         history = []
         try? historyStore.clear()
@@ -163,7 +170,7 @@ public final class DictationSessionController {
         resetTask?.cancel()
         resetTask = nil
 
-        guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        if settings.engineMode == .geminiOnly, !hasAPIKey() {
             hotkeyMachine.reset()
             showFailure(TranscriptionError.missingAPIKey.localizedDescription)
             return
@@ -207,19 +214,22 @@ public final class DictationSessionController {
     }
 
     private func transcribeClip(_ clip: AudioClip) {
-        guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let currentSettings = settings
+        let apiKey = (apiKeyReader.readAPIKey() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if currentSettings.engineMode == .geminiOnly && apiKey.isEmpty {
             let message = TranscriptionError.missingAPIKey.localizedDescription
             lastFailedDictation = FailedDictation(clip: clip, errorMessage: message)
             showFailure(message)
             return
         }
 
-        let currentSettings = settings
         let request = TranscriptionRequest(
             audio: clip,
             modelID: currentSettings.resolvedModelID,
             usesDedicatedTranscribeConfig: currentSettings.usesDedicatedTranscribeConfig,
-            customVocabulary: currentSettings.normalizedVocabulary
+            customVocabulary: currentSettings.normalizedVocabulary,
+            engineMode: currentSettings.engineMode,
+            localModelVariant: currentSettings.localModelPreset.variantID
         )
 
         state = .transcribing(audioDuration: clip.durationSeconds)
@@ -241,6 +251,7 @@ public final class DictationSessionController {
                 let entry = HistoryEntry(
                     text: result.text,
                     modelID: result.modelID,
+                    backend: result.backend,
                     audioDurationSeconds: clip.durationSeconds,
                     latencySeconds: result.latencySeconds
                 )
@@ -259,7 +270,9 @@ public final class DictationSessionController {
                 self.state = .completed(
                     text: result.text,
                     copiedOnly: copiedOnly,
-                    latencySeconds: result.latencySeconds
+                    latencySeconds: result.latencySeconds,
+                    backend: result.backend,
+                    usedFallback: result.usedFallback
                 )
                 self.scheduleReset(after: self.resetCompletedDelay)
             } catch is CancellationError {
@@ -273,6 +286,11 @@ public final class DictationSessionController {
                 self.showFailure(message)
             }
         }
+    }
+
+    private func hasAPIKey() -> Bool {
+        guard let apiKey = apiKeyReader.readAPIKey() else { return false }
+        return !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func showFailure(_ message: String) {

@@ -31,6 +31,19 @@ struct WAVEncoderTests {
         #expect(wav.count == 44)
         #expect(readUInt32LE(wav, at: 4) == 36)
         #expect(readUInt32LE(wav, at: 40) == 0)
+        #expect(WAVEncoder.decodePCM16MonoToFloats(wav).isEmpty)
+    }
+
+    @Test func decodesPCM16MonoWAVBackToNormalizedFloats() {
+        let samples: [Int16] = [0, 16_384, -16_384, Int16.min]
+        let wav = WAVEncoder.encodePCM16Mono(samples: samples, sampleRate: 16_000)
+        let floats = WAVEncoder.decodePCM16MonoToFloats(wav)
+
+        #expect(floats.count == 4)
+        #expect(floats[0] == 0.0)
+        #expect(floats[1] == 0.5)
+        #expect(floats[2] == -0.5)
+        #expect(floats[3] == -1.0)
     }
 
     private func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {

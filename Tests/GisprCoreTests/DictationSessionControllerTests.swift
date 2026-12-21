@@ -26,7 +26,7 @@ struct DictationSessionControllerTests {
         #expect(injector.restoreFlags == [true])
         #expect(controller.history.count == 1)
         #expect(controller.history.first?.text == "Hello Gispr")
-        #expect(controller.state == .completed(text: "Hello Gispr", copiedOnly: false, latencySeconds: 0.42))
+        #expect(controller.state == .completed(text: "Hello Gispr", copiedOnly: false, latencySeconds: 0.42, backend: .gemini, usedFallback: false))
     }
 
     @Test func accessibilityFallbackReportsCopiedOnly() async {
@@ -42,7 +42,7 @@ struct DictationSessionControllerTests {
         controller.handleHotkeyEvent(.hotkeyUp(at: 1.8))
         await controller.waitForPendingWork()
 
-        #expect(controller.state == .completed(text: "Copied text", copiedOnly: true, latencySeconds: 0.3))
+        #expect(controller.state == .completed(text: "Copied text", copiedOnly: true, latencySeconds: 0.3, backend: .gemini, usedFallback: false))
     }
 
     @Test func escapeCancelSkipsTranscription() async {
@@ -72,6 +72,22 @@ struct DictationSessionControllerTests {
         controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
         #expect(recorder.startCount == 0)
         #expect(controller.state == .failed(message: TranscriptionError.missingAPIKey.localizedDescription))
+    }
+
+    @Test func localOnlyModeRecordsWithoutGeminiAPIKey() async {
+        let clip = AudioClip(wavData: Data(repeating: 1, count: 100), durationSeconds: 1.0)
+        let recorder = FakeRecorder(clipToReturn: clip)
+        let provider = FakeProvider(result: .success(TranscriptionResult(text: "Local note", modelID: "small", latencySeconds: 0.35, backend: .local)))
+        let controller = makeController(recorder: recorder, provider: provider, injector: FakeInjector(outcome: .pasted), apiKey: nil)
+        controller.setEngineMode(.localOnly)
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(recorder.startCount == 1)
+        #expect(controller.history.first?.backend == .local)
+        #expect(controller.state == .completed(text: "Local note", copiedOnly: false, latencySeconds: 0.35, backend: .local, usedFallback: false))
     }
 
     @Test func shortAudioClipReturnsIdleWithoutCallingProvider() async {
@@ -133,7 +149,7 @@ struct DictationSessionControllerTests {
         #expect(controller.lastFailedDictation == nil)
         #expect(injector.injectedTexts == ["Recovered note"])
         #expect(controller.history.count == 1)
-        #expect(controller.state == .completed(text: "Recovered note", copiedOnly: false, latencySeconds: 0.5))
+        #expect(controller.state == .completed(text: "Recovered note", copiedOnly: false, latencySeconds: 0.5, backend: .gemini, usedFallback: false))
     }
 
     @Test func emptyTranscriptDoesNotRetainRetryableAudio() async {
@@ -202,14 +218,17 @@ struct DictationSessionControllerTests {
         recorder: AudioRecorderProtocol,
         provider: TranscriptionProvider,
         injector: TextInjectorProtocol,
-        apiKey: String?
+        apiKey: String?,
+        engineMode: TranscriptionEngineMode = .geminiOnly
     ) -> DictationSessionController {
-        DictationSessionController(
+        let settingsStore = InMemorySettingsStore()
+        settingsStore.settings.engineMode = engineMode
+        return DictationSessionController(
             recorder: recorder,
             provider: provider,
             injector: injector,
             apiKeyReader: FakeAPIKeyReader(key: apiKey),
-            settingsStore: InMemorySettingsStore(),
+            settingsStore: settingsStore,
             historyStore: InMemoryHistoryStore(),
             resetCompletedDelay: .seconds(60),
             resetFailedDelay: .seconds(60)

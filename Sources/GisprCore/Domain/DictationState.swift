@@ -10,7 +10,13 @@ public enum DictationState: Equatable, Sendable {
     case recording(mode: RecordingMode, startedAt: Date)
     case transcribing(audioDuration: TimeInterval)
     case injecting(text: String)
-    case completed(text: String, copiedOnly: Bool, latencySeconds: TimeInterval)
+    case completed(
+        text: String,
+        copiedOnly: Bool,
+        latencySeconds: TimeInterval,
+        backend: TranscriptionBackend,
+        usedFallback: Bool
+    )
     case failed(message: String)
 }
 
