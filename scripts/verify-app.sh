@@ -17,6 +17,10 @@ echo "==> Building app bundle ($CONFIG)"
 echo "==> Verifying Info.plist"
 plutil -lint "$APP_BUNDLE/Contents/Info.plist"
 
+echo "==> Verifying AppIcon.icns"
+test -s "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+ls -lh "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+
 echo "==> Verifying code signature"
 codesign --verify --verbose=2 "$APP_BUNDLE"
 echo "==> Designated Requirement"

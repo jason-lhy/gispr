@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bgD" x1="24" y1="24" x2="488" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#27272A"/>
+      <stop offset="100%" stop-color="#09090B"/>
+    </linearGradient>
+    <linearGradient id="pillD" x1="88" y1="184" x2="424" y2="328" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F3F46" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#18181B" stop-opacity="0.98"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgD)"/>
+  <rect x="26" y="26" width="460" height="460" rx="106" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="4"/>
+  <rect x="86" y="182" width="340" height="148" rx="74" fill="url(#pillD)" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="5"/>
+  <circle cx="164" cy="256" r="24" fill="#FF453A"/>
+  <circle cx="164" cy="256" r="38" fill="#FF453A" fill-opacity="0.22"/>
+  <rect x="228" y="232" width="24" height="48" rx="12" fill="#FAFAFA"/>
+  <rect x="268" y="210" width="24" height="92" rx="12" fill="#FAFAFA"/>
+  <rect x="308" y="224" width="24" height="64" rx="12" fill="#FAFAFA"/>
+  <rect x="348" y="238" width="24" height="36" rx="12" fill="#FAFAFA" fill-opacity="0.88"/>
+</svg>

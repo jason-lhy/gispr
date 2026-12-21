@@ -113,7 +113,7 @@ struct GisprApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("Gispr", systemImage: menuBarSymbolName) {
+        MenuBarExtra {
             MenuBarView(
                 controller: appDelegate.container.controller,
                 meetingController: appDelegate.container.meetingController,
@@ -124,11 +124,17 @@ struct GisprApp: App {
                     appDelegate.showMainWindow()
                 }
             )
+        } label: {
+            if let symbolName = activeMenuBarSymbolName {
+                Image(systemName: symbolName)
+            } else {
+                Image(nsImage: MenuBarIcon.idleTemplate)
+            }
         }
         .menuBarExtraStyle(.window)
     }
 
-    private var menuBarSymbolName: String {
+    private var activeMenuBarSymbolName: String? {
         if appDelegate.container.meetingController.isRecording {
             return "record.circle.fill"
         }
@@ -136,7 +142,7 @@ struct GisprApp: App {
         case .recording: "mic.circle.fill"
         case .transcribing, .injecting: "waveform.circle.fill"
         case .failed: "exclamationmark.circle.fill"
-        case .idle, .completed: "waveform"
+        case .idle, .completed: nil
         }
     }
 }

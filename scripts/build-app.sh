@@ -6,8 +6,14 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/Gispr.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+ICON_ICNS="$ROOT_DIR/assets/AppIcon.icns"
 
 cd "$ROOT_DIR"
+
+if [[ ! -f "$ICON_ICNS" ]]; then
+  "$ROOT_DIR/scripts/generate-icon.sh"
+fi
 
 echo "Building GisprApp ($CONFIG)..."
 swift build -c "$CONFIG"
@@ -21,9 +27,10 @@ if [[ ! -x "$EXECUTABLE" ]]; then
 fi
 
 rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$EXECUTABLE" "$MACOS_DIR/GisprApp"
 chmod +x "$MACOS_DIR/GisprApp"
+cp "$ICON_ICNS" "$RESOURCES_DIR/AppIcon.icns"
 
 cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,6 +41,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
   <string>en</string>
   <key>CFBundleExecutable</key>
   <string>GisprApp</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.gispr.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -73,4 +82,5 @@ fi
 
 echo "Signing $APP_BUNDLE with $SIGN_LABEL..."
 codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+touch "$APP_BUNDLE"
 echo "Built $APP_BUNDLE"
