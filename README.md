@@ -11,6 +11,7 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Non-activating floating HUD pill with live microphone level bars and elapsed time.
 - Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
 - Local JSON history for recent dictations in `~/Library/Application Support/Gispr/`.
+- Opens the main window on launch and reopen, and stays running in the background with hotkeys active when the window is closed.
 
 ## Build and run
 

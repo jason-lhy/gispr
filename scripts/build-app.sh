@@ -48,8 +48,6 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
-  <key>LSUIElement</key>
-  <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Gispr needs microphone access to record your voice for dictation.</string>
 </dict>

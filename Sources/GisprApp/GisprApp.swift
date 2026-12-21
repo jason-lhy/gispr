@@ -28,47 +28,81 @@ final class AppContainer {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    let container = AppContainer()
+    private var mainWindowController: NSWindowController?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
+        showMainWindow()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showMainWindow()
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func showMainWindow() {
+        let windowController = ensureMainWindowController()
+        windowController.showWindow(nil)
+        if let window = windowController.window {
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func ensureMainWindowController() -> NSWindowController {
+        if let mainWindowController {
+            return mainWindowController
+        }
+
+        let settingsView = SettingsView(
+            controller: container.controller,
+            permissions: container.permissions,
+            keychain: container.keychain,
+            onHotkeyChanged: { [weak self] newBinding in
+                self?.container.hotkeyMonitor.updateBinding(newBinding)
+            }
+        )
+        let hostingController = NSHostingController(rootView: settingsView)
+        let window = NSWindow(contentViewController: hostingController)
+        window.title = "Gispr"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 540, height: 480))
+        window.center()
+
+        let controller = NSWindowController(window: window)
+        mainWindowController = controller
+        return controller
     }
 }
 
 @main
 struct GisprApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @Environment(\.openWindow) private var openWindow
-    @State private var container = AppContainer()
 
     var body: some Scene {
         MenuBarExtra("Gispr", systemImage: menuBarSymbolName) {
             MenuBarView(
-                controller: container.controller,
-                permissions: container.permissions,
-                keychain: container.keychain,
+                controller: appDelegate.container.controller,
+                permissions: appDelegate.container.permissions,
+                keychain: appDelegate.container.keychain,
                 openSettingsWindow: {
-                    openWindow(id: "settings")
-                    NSApp.activate(ignoringOtherApps: true)
+                    appDelegate.showMainWindow()
                 }
             )
         }
         .menuBarExtraStyle(.window)
-
-        Window("Gispr Settings", id: "settings") {
-            SettingsView(
-                controller: container.controller,
-                permissions: container.permissions,
-                keychain: container.keychain,
-                onHotkeyChanged: { newBinding in
-                    container.hotkeyMonitor.updateBinding(newBinding)
-                }
-            )
-        }
-        .windowResizability(.contentSize)
     }
 
     private var menuBarSymbolName: String {
-        switch container.controller.state {
+        switch appDelegate.container.controller.state {
         case .recording: "mic.circle.fill"
         case .transcribing, .injecting: "waveform.circle.fill"
         case .failed: "exclamationmark.circle.fill"
