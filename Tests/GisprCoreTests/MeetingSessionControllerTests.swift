@@ -124,7 +124,7 @@ struct MeetingSessionControllerTests {
             aiService: ai,
             localFallbackProvider: localProvider,
             apiKeyReader: TestKeyReader(key: "   "),
-            settingsProvider: { AppSettings(engineMode: .geminiWithLocalFallback) },
+            settingsProvider: { AppSettings(engineMode: .localOnly, meetingEngineMode: .geminiWithLocalFallback) },
             store: store
         )
 
@@ -207,6 +207,51 @@ struct MeetingSessionControllerTests {
         #expect(controller.meetings.first!.qaEntries[0].answer == "Answer for: When is launch?")
         #expect(controller.meetings.first!.exportMarkdown().contains("## Q&A"))
     }
+
+    @Test func dictationLocalModeDoesNotBlockMeetingGeminiTranscriptionAndSummary() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-meet-decoupled-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let capture = FakeMeetingCapture(chunksToReturn: [
+            MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 30),
+        ])
+        let ai = FakeMeetingAI(
+            chunkTexts: ["Speaker 1: Decoupled meeting transcript."],
+            summary: "### Summary\nGenerated via Gemini."
+        )
+        let localProvider = FakeLocalChunkProvider(text: "Should not use local")
+        let controller = MeetingSessionController(
+            capture: capture,
+            aiService: ai,
+            localFallbackProvider: localProvider,
+            apiKeyReader: TestKeyReader(key: "key-123"),
+            settingsProvider: {
+                AppSettings(
+                    engineMode: .localOnly,
+                    meetingEngineMode: .geminiOnly,
+                    meetingModelPreset: .flash,
+                    meetingSummaryModelPreset: .flashLite
+                )
+            },
+            store: store
+        )
+
+        await controller.startMeeting(title: "Gemini Meeting")
+        await controller.stopAndProcessMeeting()
+
+        #expect(ai.transcribeCallCount == 1)
+        #expect(ai.lastTranscribeModelID == "gemini-3.5-flash")
+        #expect(ai.lastSummaryModelID == "gemini-3.5-flash-lite")
+        #expect(localProvider.callCount == 0)
+
+        let record = controller.meetings.first!
+        #expect(record.status == .completed)
+        #expect(record.transcript == "Speaker 1: Decoupled meeting transcript.")
+        #expect(record.transcriptModelID == "gemini-3.5-flash")
+        #expect(record.summaryModelID == "gemini-3.5-flash-lite")
+        #expect(record.summaryMarkdown == "### Summary\nGenerated via Gemini.")
+    }
 }
 
 private final class FakeMeetingCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
@@ -239,6 +284,8 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     var summary: String
     var shouldFailTranscribe = false
     var transcribeCallCount = 0
+    var lastTranscribeModelID: String?
+    var lastSummaryModelID: String?
     var lastTemplate: MeetingSummaryTemplate?
     private var chunkCallIndex = 0
 
@@ -249,6 +296,7 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
 
     func transcribeChunk(fileURL: URL, modelID: String, customVocabulary: [String], apiKey: String) async throws -> String {
         transcribeCallCount += 1
+        lastTranscribeModelID = modelID
         if shouldFailTranscribe {
             throw TranscriptionError.networkError("Offline")
         }
@@ -265,6 +313,7 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
         apiKey: String
     ) async throws -> String {
         lastTemplate = template
+        lastSummaryModelID = modelID
         return summary
     }
 

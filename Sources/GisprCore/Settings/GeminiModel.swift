@@ -45,3 +45,35 @@ public enum GeminiModelPreset: String, CaseIterable, Codable, Sendable, Identifi
             .hasPrefix("gemini-transcribe")
     }
 }
+
+public enum MeetingSummaryModelPreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case flash
+    case flashLite
+    case flash25
+
+    public var id: String { rawValue }
+
+    public var modelID: String {
+        switch self {
+        case .flash: "gemini-3.5-flash"
+        case .flashLite: "gemini-3.5-flash-lite"
+        case .flash25: "gemini-2.5-flash"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .flash: "gemini-3.5-flash (Recommended)"
+        case .flashLite: "gemini-3.5-flash-lite"
+        case .flash25: "gemini-2.5-flash"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .flash: "Best structured summary quality and action item extraction"
+        case .flashLite: "Fastest and lowest-cost meeting summaries"
+        case .flash25: "Stable fallback Flash model for summaries"
+        }
+    }
+}

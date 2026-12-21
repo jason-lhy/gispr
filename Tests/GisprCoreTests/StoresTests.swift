@@ -14,6 +14,10 @@ struct StoresTests {
         let updated = AppSettings(
             modelPreset: .custom,
             customModelID: "gemini-3.5-flash-lite",
+            meetingEngineMode: .geminiOnly,
+            meetingModelPreset: .custom,
+            meetingCustomModelID: "gemini-3.5-flash",
+            meetingSummaryModelPreset: .flashLite,
             hotkeys: [.fnKey],
             customVocabulary: ["Gispr", "ScreenCaptureKit"],
             snippets: [snippet],
@@ -31,6 +35,8 @@ struct StoresTests {
         try store.save(updated)
         #expect(store.load() == updated)
         #expect(updated.resolvedModelID == "gemini-3.5-flash-lite")
+        #expect(updated.resolvedMeetingTranscribeModelID == "gemini-3.5-flash")
+        #expect(updated.resolvedMeetingSummaryModelID == "gemini-3.5-flash-lite")
         #expect(!updated.usesDedicatedTranscribeConfig)
     }
 
@@ -77,6 +83,10 @@ struct StoresTests {
         #expect(loadedSettings.customVocabulary == ["Gispr"])
         #expect(loadedSettings.engineMode == .geminiWithLocalFallback)
         #expect(loadedSettings.localModelPreset == .largeV3TurboCompact)
+        #expect(loadedSettings.meetingEngineMode == .geminiWithLocalFallback)
+        #expect(loadedSettings.meetingModelPreset == .transcribeSmart)
+        #expect(loadedSettings.meetingCustomModelID == "")
+        #expect(loadedSettings.meetingSummaryModelPreset == .flash)
         #expect(loadedSettings.pauseMediaDuringDictation == true)
         #expect(loadedSettings.snippets.isEmpty)
         #expect(loadedSettings.autoSpaceCJKAndLatin == true)

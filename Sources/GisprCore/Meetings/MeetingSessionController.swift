@@ -30,7 +30,6 @@ public final class MeetingSessionController {
     private let apiKeyReader: APIKeyReader
     private let settingsProvider: @MainActor () -> AppSettings
     private let store: MeetingStorage
-    private let summaryModelID: String
     private let askModelID: String
 
     private var activeMeetingID: UUID?
@@ -42,7 +41,6 @@ public final class MeetingSessionController {
         apiKeyReader: APIKeyReader,
         settingsProvider: @escaping @MainActor () -> AppSettings,
         store: MeetingStorage,
-        summaryModelID: String = "gemini-3.5-flash",
         askModelID: String = "gemini-3.5-flash-lite"
     ) {
         self.capture = capture
@@ -51,7 +49,6 @@ public final class MeetingSessionController {
         self.apiKeyReader = apiKeyReader
         self.settingsProvider = settingsProvider
         self.store = store
-        self.summaryModelID = summaryModelID
         self.askModelID = askModelID
         self.meetings = store.loadAll()
     }
@@ -205,18 +202,19 @@ public final class MeetingSessionController {
         }
 
         let resolvedTemplate = template ?? record.summaryTemplate
+        let resolvedSummaryModelID = settingsProvider().resolvedMeetingSummaryModelID
         state = .processing(meetingID: meetingID, stage: .summarizing)
         do {
             let summary = try await aiService.summarizeMeeting(
                 title: record.title,
                 transcript: record.transcript,
                 template: resolvedTemplate,
-                modelID: summaryModelID,
+                modelID: resolvedSummaryModelID,
                 apiKey: apiKey
             )
             record.summaryTemplate = resolvedTemplate
             record.summaryMarkdown = summary
-            record.summaryModelID = summaryModelID
+            record.summaryModelID = resolvedSummaryModelID
             record.status = .completed
             saveRecord(record)
             state = .idle
@@ -362,9 +360,11 @@ public final class MeetingSessionController {
             return
         }
 
-        if currentSettings.engineMode == .localOnly || apiKey.isEmpty {
-            if usedLocalForAnyChunk || apiKey.isEmpty {
-                record.summaryMarkdown = "Local mode: add a Gemini API key in Settings to generate structured meeting notes."
+        if currentSettings.meetingEngineMode == .localOnly || apiKey.isEmpty {
+            if currentSettings.meetingEngineMode == .localOnly {
+                record.summaryMarkdown = "Meetings engine is set to Local. Switch Meetings to Gemini or Auto (or click Regenerate with a Gemini API key) to generate structured notes."
+            } else if usedLocalForAnyChunk || apiKey.isEmpty {
+                record.summaryMarkdown = "Add a Gemini API key in Settings to generate structured meeting notes."
             }
             record.status = .completed
             saveRecord(record)
@@ -372,17 +372,18 @@ public final class MeetingSessionController {
             return
         }
 
+        let resolvedSummaryModelID = currentSettings.resolvedMeetingSummaryModelID
         state = .processing(meetingID: record.id, stage: .summarizing)
         do {
             let summary = try await aiService.summarizeMeeting(
                 title: record.title,
                 transcript: fullTranscript,
                 template: record.summaryTemplate,
-                modelID: summaryModelID,
+                modelID: resolvedSummaryModelID,
                 apiKey: apiKey
             )
             record.summaryMarkdown = summary
-            record.summaryModelID = summaryModelID
+            record.summaryModelID = resolvedSummaryModelID
             record.status = .completed
             saveRecord(record)
             state = .idle
@@ -402,19 +403,20 @@ public final class MeetingSessionController {
         let localProvider = self.localFallbackProvider
         let service = self.aiService
 
+        let meetingModelID = settings.resolvedMeetingTranscribeModelID
         let routed: RoutedOutcome<(text: String, modelID: String)>
         do {
             routed = try await EngineFallbackRouter.route(
-                mode: settings.engineMode,
+                mode: settings.meetingEngineMode,
                 apiKey: apiKey,
                 runGemini: { key in
                     let text = try await service.transcribeChunk(
                         fileURL: url,
-                        modelID: settings.resolvedModelID,
+                        modelID: meetingModelID,
                         customVocabulary: settings.normalizedVocabulary,
                         apiKey: key
                     )
-                    return (text: text, modelID: settings.resolvedModelID)
+                    return (text: text, modelID: meetingModelID)
                 },
                 runLocal: {
                     guard let localProvider else {
@@ -434,7 +436,7 @@ public final class MeetingSessionController {
                 }
             )
         } catch TranscriptionError.emptyTranscript {
-            return ("", settings.resolvedModelID, false)
+            return ("", meetingModelID, false)
         }
 
         return (routed.value.text, routed.value.modelID, routed.backend == .local)
