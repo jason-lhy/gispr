@@ -5,6 +5,7 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
     case dictation
     case meetings
     case vocabulary
+    case snippets
     case settings
 
     var id: String { rawValue }
@@ -14,6 +15,7 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
         case .dictation: "Dictation"
         case .meetings: "Meetings"
         case .vocabulary: "Vocabulary"
+        case .snippets: "Snippets"
         case .settings: "Settings"
         }
     }
@@ -23,6 +25,7 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
         case .dictation: "waveform"
         case .meetings: "person.2.wave.2"
         case .vocabulary: "text.book.closed"
+        case .snippets: "arrow.left.arrow.right"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -34,9 +37,11 @@ struct MainWorkspaceView: View {
     let permissions: PermissionsManager
     let launchAtLogin: LaunchAtLoginManager
     let localModels: LocalModelManager
+    let audioDevices: AudioInputDeviceManager
     let keychain: KeychainStore
     let onHotkeysChanged: ([HotkeyBinding]) -> Void
     let onHotkeyRecordingChanged: (Bool) -> Void
+    let onPreferredMicrophoneChanged: (String?) -> Void
     let onPermissionsRefreshed: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -233,15 +238,19 @@ struct MainWorkspaceView: View {
             MeetingsView(meetingController: meetingController, permissions: permissions)
         case .vocabulary:
             VocabularyView(controller: controller)
+        case .snippets:
+            SnippetsView(controller: controller)
         case .settings:
             SettingsView(
                 controller: controller,
                 permissions: permissions,
                 launchAtLogin: launchAtLogin,
                 localModels: localModels,
+                audioDevices: audioDevices,
                 keychain: keychain,
                 onHotkeysChanged: onHotkeysChanged,
                 onHotkeyRecordingChanged: onHotkeyRecordingChanged,
+                onPreferredMicrophoneChanged: onPreferredMicrophoneChanged,
                 onPermissionsRefreshed: onPermissionsRefreshed
             )
         }

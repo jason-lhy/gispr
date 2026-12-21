@@ -1,4 +1,6 @@
+import AudioToolbox
 import AVFoundation
+import CoreAudio
 import Foundation
 import GisprCore
 import os
@@ -26,10 +28,25 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
     private var inputFormat: AVAudioFormat?
     private var configObserver: NSObjectProtocol?
     private var needsRebuildAfterStop = false
+    private var preferredDeviceUID: String?
 
     deinit {
         if let observer = configObserver {
             NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func setPreferredDeviceUID(_ uid: String?) {
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.preferredDeviceUID != uid else { return }
+            self.preferredDeviceUID = uid
+            self.needsRebuildAfterStop = true
+            if !self.stateLock.withLock({ $0.isRecording }),
+               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+                self.teardownEngineOnAudioQueue()
+                try? self.ensurePreparedEngineOnAudioQueue()
+            }
         }
     }
 
@@ -171,6 +188,18 @@ final class MicrophoneAudioRecorder: AudioRecorderProtocol, @unchecked Sendable 
 
         let newEngine = AVAudioEngine()
         let inputNode = newEngine.inputNode
+        if let uid = preferredDeviceUID,
+           var targetDeviceID = AudioInputDeviceManager.deviceID(forUID: uid),
+           let audioUnit = inputNode.audioUnit {
+            AudioUnitSetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &targetDeviceID,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
+        }
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw RecorderError.noInputDevice

@@ -8,6 +8,7 @@ final class AppContainer {
     let permissions = PermissionsManager()
     let launchAtLogin = LaunchAtLoginManager()
     let localModels = LocalModelManager()
+    let audioDevices = AudioInputDeviceManager()
     let recorder = MicrophoneAudioRecorder()
     let controller: DictationSessionController
     let meetingController: MeetingSessionController
@@ -26,7 +27,8 @@ final class AppContainer {
             apiKeyReader: keychain,
             settingsStore: SettingsStore(),
             historyStore: HistoryStore(),
-            mediaController: SystemMediaController()
+            mediaController: SystemMediaController(),
+            soundPlayer: SoundCuePlayer()
         )
         self.controller = controller
         self.meetingController = MeetingSessionController(
@@ -54,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         showMainWindow()
         container.keychain.preloadInBackground()
+        container.recorder.setPreferredDeviceUID(container.controller.settings.preferredMicrophoneUID)
         container.recorder.prewarmIfAuthorized()
 
         let settings = container.controller.settings
@@ -97,12 +100,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             permissions: container.permissions,
             launchAtLogin: container.launchAtLogin,
             localModels: container.localModels,
+            audioDevices: container.audioDevices,
             keychain: container.keychain,
             onHotkeysChanged: { [weak self] newBindings in
                 self?.container.hotkeyMonitor.updateBindings(newBindings)
             },
             onHotkeyRecordingChanged: { [weak self] isRecording in
                 self?.container.hotkeyMonitor.setSuspended(isRecording)
+            },
+            onPreferredMicrophoneChanged: { [weak self] uid in
+                self?.container.recorder.setPreferredDeviceUID(uid)
             },
             onPermissionsRefreshed: { [weak self] in
                 self?.container.hotkeyMonitor.restartIfNeeded()

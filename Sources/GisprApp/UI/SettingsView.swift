@@ -7,9 +7,11 @@ struct SettingsView: View {
     let permissions: PermissionsManager
     let launchAtLogin: LaunchAtLoginManager
     let localModels: LocalModelManager
+    let audioDevices: AudioInputDeviceManager
     let keychain: KeychainStore
     let onHotkeysChanged: ([HotkeyBinding]) -> Void
     let onHotkeyRecordingChanged: (Bool) -> Void
+    let onPreferredMicrophoneChanged: (String?) -> Void
     let onPermissionsRefreshed: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -47,6 +49,7 @@ struct SettingsView: View {
             permissions.refresh()
             launchAtLogin.refresh()
             localModels.refreshDownloadedModels()
+            audioDevices.refresh()
         }
         .onChange(of: keychain.cachedKeychainKey) { _, newValue in
             if apiKeyDraft.isEmpty, let newValue {
@@ -66,7 +69,51 @@ struct SettingsView: View {
 
                 sectionDivider
 
+                HStack(spacing: 8) {
+                    Picker("Microphone", selection: preferredMicrophoneBinding) {
+                        Text("System Default").tag(Optional<String>.none)
+                        ForEach(audioDevices.devices) { device in
+                            Text(device.name).tag(Optional(device.id))
+                        }
+                        if let savedUID = controller.settings.preferredMicrophoneUID,
+                           !audioDevices.devices.contains(where: { $0.id == savedUID }) {
+                            Text("Disconnected microphone").tag(Optional(savedUID))
+                        }
+                    }
+                    .font(.system(size: 13))
+
+                    Button {
+                        audioDevices.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
+                            .padding(5)
+                            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Refresh input devices")
+                }
+
+                sectionDivider
+
                 Toggle("Pause system media during dictation", isOn: pauseMediaBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle("Play subtle sound cues", isOn: playSoundCuesBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle("Add space between Chinese and English", isOn: autoSpaceBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle("Remove trailing period on short dictations", isOn: stripTrailingPeriodBinding)
                     .font(.system(size: 13))
                     .foregroundStyle(theme.textPrimary)
 
@@ -521,6 +568,51 @@ struct SettingsView: View {
                 updated.hotkeys = normalized
                 controller.updateSettings(updated)
                 onHotkeysChanged(normalized)
+            }
+        )
+    }
+
+    private var preferredMicrophoneBinding: Binding<String?> {
+        Binding(
+            get: { controller.settings.preferredMicrophoneUID },
+            set: { newValue in
+                var updated = controller.settings
+                updated.preferredMicrophoneUID = newValue
+                controller.updateSettings(updated)
+                onPreferredMicrophoneChanged(newValue)
+            }
+        )
+    }
+
+    private var playSoundCuesBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.playSoundCues },
+            set: { newValue in
+                var updated = controller.settings
+                updated.playSoundCues = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var autoSpaceBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.autoSpaceCJKAndLatin },
+            set: { newValue in
+                var updated = controller.settings
+                updated.autoSpaceCJKAndLatin = newValue
+                controller.updateSettings(updated)
+            }
+        )
+    }
+
+    private var stripTrailingPeriodBinding: Binding<Bool> {
+        Binding(
+            get: { controller.settings.stripTrailingPeriodForShortText },
+            set: { newValue in
+                var updated = controller.settings
+                updated.stripTrailingPeriodForShortText = newValue
+                controller.updateSettings(updated)
             }
         )
     }

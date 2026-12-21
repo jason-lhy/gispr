@@ -12,9 +12,10 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Non-activating floating HUD pill with live microphone level bars and elapsed time.
 - Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
 - Automatically pauses active system media playback when dictation starts and resumes when recording stops or cancels (configurable in **Settings**, enabled by default).
-- Local JSON history for recent dictations in `~/Library/Application Support/Gispr/`.
+- Supports **Snippets** (phrase expansion and recurring typo fixes), automatic Chinese-English spacing, optional trailing-period removal on short dictations, subtle start/stop/cancel sound cues, and preferred microphone selection.
+- Local JSON history for recent dictations in `~/Library/Application Support/Gispr/` with single-entry delete and silence filtering.
 - Retains the last failed recording in memory so transient errors can be retried in one click from the HUD, menu bar, or Dictation feed.
-- Studio Sidebar workspace UI with warm stone/charcoal light & dark palettes: **Dictation** feed with search, engine filters, tactile shortcut keycaps, and floating Record pill; **Meetings**; dedicated **Vocabulary** editor; and **Settings**.
+- Studio Sidebar workspace UI with transparent full-size titlebar and warm stone/charcoal light & dark palettes: **Dictation** feed with search, engine filters, tactile shortcut keycaps, and floating Record pill; **Meetings**; **Vocabulary**; **Snippets**; and **Settings**.
 - Optional Launch at Login toggle powered by `SMAppService.mainApp`.
 - Opens the main window on launch and reopen, and stays running in the background with hotkeys active when the window is closed.
 
