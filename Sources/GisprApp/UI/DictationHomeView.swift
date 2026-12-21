@@ -246,7 +246,7 @@ struct DictationHomeView: View {
                         in: Capsule()
                     )
 
-                Text(entry.modelID)
+                Text(LocalWhisperModelPreset.displayModelLabel(for: entry.modelID))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
@@ -270,6 +270,16 @@ struct DictationHomeView: View {
                     .foregroundStyle(isCopied ? theme.localBadgeText : theme.textSecondary)
                 }
                 .buttonStyle(.plain)
+
+                Button {
+                    controller.deleteHistoryEntry(id: entry.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Delete entry")
             }
         }
         .padding(14)

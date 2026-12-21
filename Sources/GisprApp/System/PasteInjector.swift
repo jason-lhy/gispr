@@ -28,7 +28,7 @@ struct PasteInjector: TextInjectorProtocol {
         }
 
         if restoreClipboard {
-            try? await Task.sleep(for: .milliseconds(220))
+            try? await Task.sleep(for: .milliseconds(350))
             await MainActor.run {
                 let pasteboard = NSPasteboard.general
                 guard pasteboard.changeCount == expectedChangeCount else { return }

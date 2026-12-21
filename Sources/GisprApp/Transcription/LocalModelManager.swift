@@ -134,10 +134,14 @@ final class LocalModelManager {
         customVocabulary: [String]
     ) async throws -> String {
         let kit = try await loadIfDownloaded(variant: variant)
+        let detectedLanguage = try? await kit.detectLangauge(audioArray: samples).language
 
         var promptTokens: [Int]?
-        if let tokenizer = kit.tokenizer {
-            let prompt = TextPostProcessor.whisperConditioningPrompt(vocabulary: customVocabulary)
+        if let tokenizer = kit.tokenizer,
+           let prompt = TextPostProcessor.whisperConditioningPrompt(
+               language: detectedLanguage,
+               vocabulary: customVocabulary
+           ) {
             let encoded = tokenizer.encode(text: prompt)
                 .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
             if !encoded.isEmpty {
@@ -147,10 +151,10 @@ final class LocalModelManager {
 
         let options = DecodingOptions(
             task: .transcribe,
-            language: nil,
+            language: detectedLanguage,
             temperature: 0.0,
             usePrefillPrompt: true,
-            detectLanguage: true,
+            detectLanguage: detectedLanguage == nil,
             skipSpecialTokens: true,
             withoutTimestamps: true,
             wordTimestamps: false,

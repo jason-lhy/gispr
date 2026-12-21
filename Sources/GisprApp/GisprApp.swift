@@ -53,6 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         showMainWindow()
         container.keychain.preloadInBackground()
+
+        let settings = container.controller.settings
+        if settings.engineMode != .geminiOnly {
+            let variant = settings.localModelPreset.variantID
+            if container.localModels.isDownloaded(variant) && !container.localModels.isLoaded(variant) {
+                Task { @MainActor [weak self] in
+                    await self?.container.localModels.loadSelected(variant: variant)
+                }
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -69,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowController.showWindow(nil)
         if let window = windowController.window {
             window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
     }
