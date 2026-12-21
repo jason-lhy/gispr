@@ -75,6 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keychain: container.keychain,
             onHotkeyChanged: { [weak self] newBinding in
                 self?.container.hotkeyMonitor.updateBinding(newBinding)
+            },
+            onHotkeyRecordingChanged: { [weak self] isRecording in
+                self?.container.hotkeyMonitor.setSuspended(isRecording)
+            },
+            onPermissionsRefreshed: { [weak self] in
+                self?.container.hotkeyMonitor.restartIfNeeded()
             }
         )
         let hostingController = NSHostingController(rootView: settingsView)

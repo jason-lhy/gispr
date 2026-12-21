@@ -9,6 +9,8 @@ struct SettingsView: View {
     let localModels: LocalModelManager
     let keychain: KeychainStore
     let onHotkeyChanged: (HotkeyBinding) -> Void
+    let onHotkeyRecordingChanged: (Bool) -> Void
+    let onPermissionsRefreshed: () -> Void
 
     @State private var apiKeyDraft = ""
     @State private var keyStatusMessage: String?
@@ -207,14 +209,11 @@ struct SettingsView: View {
     private var dictationTab: some View {
         Form {
             Section("Hotkey") {
-                Picker("Trigger key", selection: hotkeyBinding) {
-                    ForEach(HotkeyBinding.allCases) { binding in
-                        Text(binding.displayName).tag(binding)
-                    }
-                }
-                Text("Hold the trigger key to speak and release to paste. Double-tap to start or stop hands-free recording. Press Esc to cancel.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HotkeyRecorderView(
+                    binding: hotkeyBinding,
+                    accessibilityTrusted: permissions.accessibilityTrusted,
+                    onRecordingStateChanged: onHotkeyRecordingChanged
+                )
             }
 
             Section("Clipboard") {
@@ -286,6 +285,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("Refresh status") {
                         permissions.refresh()
+                        onPermissionsRefreshed()
                     }
                 }
             }
