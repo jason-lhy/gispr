@@ -14,7 +14,7 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
 
-            Picker("Engine", selection: engineModeBinding) {
+            Picker("Dictation Engine", selection: engineModeBinding) {
                 ForEach(TranscriptionEngineMode.allCases) { mode in
                     Text(mode.shortLabel).tag(mode)
                 }

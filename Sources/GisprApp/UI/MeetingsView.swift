@@ -29,12 +29,10 @@ struct MeetingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 12) {
                 Text("Meetings")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
-
-                Spacer()
 
                 if !meetingController.meetings.isEmpty {
                     let totalDuration = meetingController.meetings.reduce(0) { $0 + $1.durationSeconds }
@@ -43,6 +41,10 @@ struct MeetingsView: View {
                         .monospacedDigit()
                         .foregroundStyle(theme.textTertiary)
                 }
+
+                Spacer()
+
+                meetingEngineSwitcher
             }
 
             recorderBar
@@ -83,6 +85,39 @@ struct MeetingsView: View {
             }
             selectedMeetingID = meetingController.meetings.first?.id
         }
+    }
+
+    private var meetingEngineSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(TranscriptionEngineMode.allCases) { mode in
+                let isSelected = container.controller.settings.meetingEngineMode == mode
+                Button {
+                    container.controller.updateSettings { $0.meetingEngineMode = mode }
+                } label: {
+                    Text(mode.shortLabel)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(isSelected ? theme.surface : .clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(theme.borderSubtle, lineWidth: 1)
+        )
+        .help("Meetings engine (independent from Dictation)")
     }
 
     private var activeMicrophoneName: String {
@@ -241,6 +276,18 @@ struct MeetingsView: View {
                     Text(message)
                         .font(.system(size: 12))
                         .foregroundStyle(theme.dangerText)
+                }
+
+                if container.controller.settings.meetingEngineMode != .localOnly && container.keychain.source == .none {
+                    HStack(spacing: 6) {
+                        Image(systemName: "key.fill")
+                            .foregroundStyle(theme.warningText)
+                            .font(.system(size: 11))
+                        Text("Add a Gemini API key in Settings to transcribe and summarize meetings with Gemini.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
+                        Spacer()
+                    }
                 }
 
                 if meetingController.captureSystemAudio && !permissions.screenRecordingAuthorized {

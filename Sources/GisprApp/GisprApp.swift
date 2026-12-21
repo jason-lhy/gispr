@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.recorder.prewarmIfAuthorized()
 
         let settings = container.controller.settings
-        if settings.engineMode != .geminiOnly {
+        if settings.engineMode != .geminiOnly || settings.meetingEngineMode == .localOnly {
             let variant = settings.localModelPreset.variantID
             if container.localModels.isDownloaded(variant) && !container.localModels.isLoaded(variant) {
                 Task { @MainActor [weak self] in

@@ -25,6 +25,7 @@ Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on pus
 - Captures microphone (`AVAudioEngine`, honoring the preferred microphone from **Settings**) and system audio (`ScreenCaptureKit`) simultaneously, writing 16kHz mono WAV chunks to disk every 10 minutes under `~/Library/Application Support/Gispr/Meetings/`.
 - Uploads chunks larger than 4 MB via the Gemini Files API resumable upload endpoint and deletes temporary remote files after transcription.
 - Transcribes with `gemini-transcribe-1` (`VERBATIM` + speaker diarization) and generates structured Markdown notes using selectable templates (`General`, `1-on-1`, `Interview`, `Retro`) rendered natively with interactive Action Item checkboxes.
+- Independent **Meetings** engine (`Gemini`, `Auto`, `Local`), transcription model, and summary model (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`) settings so Dictation can stay on Local WhisperKit while Meetings runs on Gemini.
 - Includes live meeting search, inline title renaming, Finder audio reveal, speaker-badged transcripts, and a multi-turn **Ask** Q&A panel grounded in the meeting transcript.
 - Retains saved chunks on failure for one-click retry, supports regenerating summaries with any template, and exports `.md` files (including Q&A).
 - Requires **Screen & System Audio Recording** permission in **Permissions** to capture remote participants.

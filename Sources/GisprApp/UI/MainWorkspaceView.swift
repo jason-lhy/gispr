@@ -148,7 +148,7 @@ struct MainWorkspaceView: View {
 
     private var engineFooter: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Engine")
+            Text("Dictation Engine")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(theme.textTertiary)
 

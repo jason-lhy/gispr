@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var connectionSucceeded: Bool?
     @State private var isTestingConnection = false
     @State private var customModelDraft = ""
+    @State private var meetingCustomModelDraft = ""
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
 
@@ -31,6 +32,7 @@ struct SettingsView: View {
 
                 shortcutsAndBehaviorSection
                 geminiSection
+                meetingsSection
                 localModelSection
                 permissionsSection
             }
@@ -44,6 +46,7 @@ struct SettingsView: View {
                 apiKeyDraft = keychain.cachedKeychainKey ?? ""
             }
             customModelDraft = controller.settings.customModelID
+            meetingCustomModelDraft = controller.settings.meetingCustomModelID
             permissions.refresh()
             launchAtLogin.refresh()
             localModels.refreshDownloadedModels()
@@ -151,7 +154,7 @@ struct SettingsView: View {
     }
 
     private var geminiSection: some View {
-        settingsCard(title: "Gemini API & Model") {
+        settingsCard(title: "Gemini API & Dictation") {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("API Key")
@@ -212,7 +215,7 @@ struct SettingsView: View {
                 sectionDivider
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Picker("Model", selection: modelPresetBinding) {
+                    Picker("Dictation model", selection: modelPresetBinding) {
                         ForEach(GeminiModelPreset.allCases) { preset in
                             Text(preset.displayName).tag(preset)
                         }
@@ -269,6 +272,78 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private var meetingsSection: some View {
+        settingsCard(title: "Meetings Engine & Models") {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Meetings engine", selection: meetingEngineModeBinding) {
+                        ForEach(TranscriptionEngineMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .font(.system(size: 13))
+
+                    Text(controller.settings.meetingEngineMode.subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textSecondary)
+                }
+
+                if controller.settings.meetingEngineMode != .localOnly {
+                    sectionDivider
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("Transcription model", selection: meetingModelPresetBinding) {
+                            ForEach(GeminiModelPreset.allCases) { preset in
+                                Text(preset.displayName).tag(preset)
+                            }
+                        }
+                        .font(.system(size: 13))
+
+                        Text(controller.settings.meetingModelPreset.subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
+
+                        if controller.settings.meetingModelPreset == .custom {
+                            TextField("Model ID (e.g. gemini-3.5-flash)", text: $meetingCustomModelDraft)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .foregroundStyle(theme.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                )
+                                .onChange(of: meetingCustomModelDraft) { _, newValue in
+                                    controller.updateSettings { $0.meetingCustomModelID = newValue }
+                                }
+                        }
+                    }
+
+                    sectionDivider
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("Summary model", selection: meetingSummaryModelPresetBinding) {
+                            ForEach(MeetingSummaryModelPreset.allCases) { preset in
+                                Text(preset.displayName).tag(preset)
+                            }
+                        }
+                        .font(.system(size: 13))
+
+                        Text(controller.settings.meetingSummaryModelPreset.subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                } else {
+                    Text("Meetings transcribes offline using the selected Local WhisperKit model and skips automatic summaries. You can still click Regenerate with a Gemini API key.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textSecondary)
                 }
             }
         }
@@ -557,6 +632,9 @@ struct SettingsView: View {
 
     private var localModelPresetBinding: Binding<LocalWhisperModelPreset> { settingBinding(\.localModelPreset) }
     private var modelPresetBinding: Binding<GeminiModelPreset> { settingBinding(\.modelPreset) }
+    private var meetingEngineModeBinding: Binding<TranscriptionEngineMode> { settingBinding(\.meetingEngineMode) }
+    private var meetingModelPresetBinding: Binding<GeminiModelPreset> { settingBinding(\.meetingModelPreset) }
+    private var meetingSummaryModelPresetBinding: Binding<MeetingSummaryModelPreset> { settingBinding(\.meetingSummaryModelPreset) }
     private var preferredMicrophoneBinding: Binding<String?> { settingBinding(\.preferredMicrophoneUID) }
     private var playSoundCuesBinding: Binding<Bool> { settingBinding(\.playSoundCues) }
     private var autoSpaceBinding: Binding<Bool> { settingBinding(\.autoSpaceCJKAndLatin) }
