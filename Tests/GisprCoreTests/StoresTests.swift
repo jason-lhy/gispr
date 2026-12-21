@@ -12,6 +12,7 @@ struct StoresTests {
 
         let snippet = TextSnippet(trigger: "出发", replacement: "触发")
         let updated = AppSettings(
+            appLanguage: .simplifiedChinese,
             modelPreset: .custom,
             customModelID: "gemini-3.5-flash-lite",
             meetingEngineMode: .geminiOnly,
@@ -82,6 +83,7 @@ struct StoresTests {
         #expect(loadedSettings.modelPreset == .flashLite)
         #expect(loadedSettings.hotkeys == [.fnKey])
         #expect(loadedSettings.customVocabulary == ["Gispr"])
+        #expect(loadedSettings.appLanguage == .english)
         #expect(loadedSettings.engineMode == .geminiWithLocalFallback)
         #expect(loadedSettings.localModelPreset == .largeV3TurboCompact)
         #expect(loadedSettings.meetingEngineMode == .geminiWithLocalFallback)

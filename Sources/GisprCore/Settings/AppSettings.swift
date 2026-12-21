@@ -1,5 +1,19 @@
 import Foundation
 
+public enum AppLanguage: String, CaseIterable, Codable, Equatable, Hashable, Identifiable, Sendable {
+    case english
+    case simplifiedChinese
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .english: "English"
+        case .simplifiedChinese: "简体中文"
+        }
+    }
+}
+
 public struct TextSnippet: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public var trigger: String
@@ -20,6 +34,7 @@ public struct TextSnippet: Codable, Equatable, Hashable, Identifiable, Sendable 
 }
 
 public struct AppSettings: Codable, Equatable, Sendable {
+    public var appLanguage: AppLanguage
     public var engineMode: TranscriptionEngineMode
     public var localModelPreset: LocalWhisperModelPreset
     public var modelPreset: GeminiModelPreset
@@ -44,6 +59,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var maxHistoryEntries: Int
 
     public init(
+        appLanguage: AppLanguage = .english,
         engineMode: TranscriptionEngineMode = .geminiWithLocalFallback,
         localModelPreset: LocalWhisperModelPreset = .largeV3TurboCompact,
         modelPreset: GeminiModelPreset = .transcribeSmart,
@@ -67,6 +83,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         pauseMediaDuringDictation: Bool = true,
         maxHistoryEntries: Int = 50
     ) {
+        self.appLanguage = appLanguage
         self.engineMode = engineMode
         self.localModelPreset = localModelPreset
         self.modelPreset = modelPreset
@@ -92,6 +109,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case appLanguage
         case engineMode
         case localModelPreset
         case modelPreset
@@ -119,6 +137,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.appLanguage = try container.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .english
         self.engineMode = try container.decodeIfPresent(TranscriptionEngineMode.self, forKey: .engineMode) ?? .geminiWithLocalFallback
         self.localModelPreset = try container.decodeIfPresent(LocalWhisperModelPreset.self, forKey: .localModelPreset) ?? .largeV3TurboCompact
         self.modelPreset = try container.decodeIfPresent(GeminiModelPreset.self, forKey: .modelPreset) ?? .transcribeSmart
@@ -154,6 +173,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(appLanguage, forKey: .appLanguage)
         try container.encode(engineMode, forKey: .engineMode)
         try container.encode(localModelPreset, forKey: .localModelPreset)
         try container.encode(modelPreset, forKey: .modelPreset)
