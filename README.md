@@ -1,0 +1,45 @@
+# Gispr
+
+Native macOS menu bar dictation app powered by the Gemini API. v1 focuses on push-to-talk and hands-free dictation. v2 adds meeting notes with `ScreenCaptureKit` system audio capture.
+
+## Features in v1
+
+- Hold the trigger key (`Right Option` by default) to record, release to transcribe and paste into the active app.
+- Double-tap the trigger key for hands-free recording. Press the key again to stop, or press `Esc` to cancel.
+- Supports `gemini-transcribe-1` (`SMART` mode for disfluency cleanup and custom vocabulary) plus `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-2.5-flash`, or a custom model ID.
+- Mixed Chinese and English transcription without translation.
+- Non-activating floating HUD pill with live microphone level bars and elapsed time.
+- Preserves and restores the original clipboard after auto-paste, or copies to clipboard when Accessibility permission is not yet granted.
+- Local JSON history for recent dictations in `~/Library/Application Support/Gispr/`.
+
+## Build and run
+
+Requirements are macOS 14 or newer and Swift 6 (no external SwiftPM dependencies).
+
+```bash
+./scripts/build-app.sh release
+open dist/Gispr.app
+```
+
+To run unit tests, build, verify signing, and run a 2-second launch smoke test:
+
+```bash
+./scripts/verify-app.sh debug
+```
+
+## Setup
+
+1. Open Gispr from the menu bar and select **Settings...**.
+2. In **API & Model**, save your Gemini API key to the macOS Keychain (or export `GEMINI_API_KEY` in the environment).
+3. Click **Test connection** to verify your key and selected model ID.
+4. In **Permissions**, grant **Microphone** access for recording and **Accessibility** access for auto-paste and reliable global key monitoring.
+
+## Architecture
+
+- `Sources/GisprCore` holds pure domain types, `HotkeyStateMachine`, `WAVEncoder`, `GeminiTranscriptionProvider`, `JSONFileStore`, and `DictationSessionController`.
+- `Sources/GisprApp` holds thin macOS adapters for `AVAudioEngine`, `NSEvent` hotkey monitoring, `CGEvent` + `NSPasteboard` pasting, Keychain storage, permissions, floating HUD panel, menu bar UI, and Settings UI.
+- `Tests/GisprCoreTests` covers WAV encoding, hotkey transitions, Gemini request/error mapping, session lifecycle, and atomic JSON storage.
+
+## Roadmap
+
+- v2: System audio capture via `ScreenCaptureKit` for meetings, speaker diarization via `gemini-transcribe-1` `VERBATIM` mode, and structured meeting notes saved locally.
