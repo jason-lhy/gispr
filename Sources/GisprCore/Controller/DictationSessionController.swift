@@ -1,0 +1,266 @@
+import Foundation
+import Observation
+
+public enum InjectionOutcome: Equatable, Sendable {
+    case pasted
+    case copiedToClipboardOnly(reason: String)
+}
+
+public protocol AudioRecorderProtocol: Sendable {
+    func startRecording(onLevel: @escaping @Sendable (Float) -> Void) throws
+    func stopRecording() throws -> AudioClip
+    func cancelRecording()
+}
+
+public protocol TextInjectorProtocol: Sendable {
+    func inject(text: String, restoreClipboard: Bool) async -> InjectionOutcome
+}
+
+public protocol APIKeyReader: Sendable {
+    func readAPIKey() -> String?
+}
+
+@MainActor
+@Observable
+public final class DictationSessionController {
+    public private(set) var state: DictationState = .idle
+    public private(set) var audioLevel: Float = 0
+    public private(set) var settings: AppSettings
+    public private(set) var history: [HistoryEntry]
+
+    private let recorder: AudioRecorderProtocol
+    private let provider: TranscriptionProvider
+    private let injector: TextInjectorProtocol
+    private let apiKeyReader: APIKeyReader
+    private let settingsStore: SettingsStorage
+    private let historyStore: HistoryStorage
+    private let resetCompletedDelay: Duration
+    private let resetFailedDelay: Duration
+    private let minimumAudioDuration: TimeInterval
+
+    private var hotkeyMachine = HotkeyStateMachine()
+    private var resetTask: Task<Void, Never>?
+    private var transcriptionTask: Task<Void, Never>?
+
+    public init(
+        recorder: AudioRecorderProtocol,
+        provider: TranscriptionProvider,
+        injector: TextInjectorProtocol,
+        apiKeyReader: APIKeyReader,
+        settingsStore: SettingsStorage,
+        historyStore: HistoryStorage,
+        resetCompletedDelay: Duration = .milliseconds(1600),
+        resetFailedDelay: Duration = .milliseconds(3500),
+        minimumAudioDuration: TimeInterval = 0.2
+    ) {
+        self.recorder = recorder
+        self.provider = provider
+        self.injector = injector
+        self.apiKeyReader = apiKeyReader
+        self.settingsStore = settingsStore
+        self.historyStore = historyStore
+        self.resetCompletedDelay = resetCompletedDelay
+        self.resetFailedDelay = resetFailedDelay
+        self.minimumAudioDuration = minimumAudioDuration
+        self.settings = settingsStore.load()
+        self.history = historyStore.load()
+    }
+
+    public func handleHotkeyEvent(_ event: HotkeyEvent) {
+        let action = hotkeyMachine.handle(event)
+        switch action {
+        case .none:
+            break
+        case .startRecording(let mode):
+            startRecording(mode: mode)
+        case .stopAndTranscribe:
+            stopAndTranscribe()
+        case .cancelRecording:
+            cancel()
+        }
+    }
+
+    public func toggleHandsFreeRecording() {
+        switch state {
+        case .recording:
+            hotkeyMachine.reset()
+            stopAndTranscribe()
+        case .idle, .completed, .failed:
+            hotkeyMachine.enterHandsFreeFromUI()
+            startRecording(mode: .handsFree)
+        case .transcribing, .injecting:
+            break
+        }
+    }
+
+    public func stopFromUI() {
+        guard case .recording = state else { return }
+        hotkeyMachine.reset()
+        stopAndTranscribe()
+    }
+
+    public func cancel() {
+        resetTask?.cancel()
+        resetTask = nil
+        transcriptionTask?.cancel()
+        transcriptionTask = nil
+        recorder.cancelRecording()
+        audioLevel = 0
+        hotkeyMachine.reset()
+        state = .idle
+    }
+
+    public func updateSettings(_ newSettings: AppSettings) {
+        settings = newSettings
+        try? settingsStore.save(newSettings)
+    }
+
+    public func clearHistory() {
+        history = []
+        try? historyStore.clear()
+    }
+
+    public func testConnection() async throws {
+        guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TranscriptionError.missingAPIKey
+        }
+        try await provider.validateConnection(modelID: settings.resolvedModelID, apiKey: apiKey)
+    }
+
+    public func waitForPendingWork() async {
+        await transcriptionTask?.value
+    }
+
+    private func startRecording(mode: RecordingMode) {
+        switch state {
+        case .transcribing, .injecting:
+            hotkeyMachine.reset()
+            return
+        case .recording:
+            return
+        case .idle, .completed, .failed:
+            break
+        }
+
+        resetTask?.cancel()
+        resetTask = nil
+
+        guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            hotkeyMachine.reset()
+            showFailure(TranscriptionError.missingAPIKey.localizedDescription)
+            return
+        }
+
+        do {
+            try recorder.startRecording { [weak self] level in
+                Task { @MainActor [weak self] in
+                    guard let self, case .recording = self.state else { return }
+                    self.audioLevel = level
+                }
+            }
+            audioLevel = 0
+            state = .recording(mode: mode, startedAt: Date())
+        } catch {
+            hotkeyMachine.reset()
+            showFailure("Microphone error: \(error.localizedDescription)")
+        }
+    }
+
+    private func stopAndTranscribe() {
+        guard case .recording = state else { return }
+
+        let clip: AudioClip
+        do {
+            clip = try recorder.stopRecording()
+        } catch {
+            audioLevel = 0
+            showFailure("Recording failed: \(error.localizedDescription)")
+            return
+        }
+
+        audioLevel = 0
+
+        guard clip.durationSeconds >= minimumAudioDuration, clip.wavData.count > 44 else {
+            state = .idle
+            return
+        }
+
+        guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showFailure(TranscriptionError.missingAPIKey.localizedDescription)
+            return
+        }
+
+        let currentSettings = settings
+        let request = TranscriptionRequest(
+            audio: clip,
+            modelID: currentSettings.resolvedModelID,
+            usesDedicatedTranscribeConfig: currentSettings.usesDedicatedTranscribeConfig,
+            customVocabulary: currentSettings.normalizedVocabulary
+        )
+
+        state = .transcribing(audioDuration: clip.durationSeconds)
+
+        transcriptionTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.provider.transcribe(request, apiKey: apiKey)
+                guard !Task.isCancelled else { return }
+
+                self.state = .injecting(text: result.text)
+                let outcome = await self.injector.inject(
+                    text: result.text,
+                    restoreClipboard: currentSettings.restoreClipboardAfterPaste
+                )
+                guard !Task.isCancelled else { return }
+
+                let entry = HistoryEntry(
+                    text: result.text,
+                    modelID: result.modelID,
+                    audioDurationSeconds: clip.durationSeconds,
+                    latencySeconds: result.latencySeconds
+                )
+                if let updated = try? self.historyStore.append(entry, maxEntries: currentSettings.maxHistoryEntries) {
+                    self.history = updated
+                } else {
+                    self.history.insert(entry, at: 0)
+                }
+
+                let copiedOnly: Bool
+                switch outcome {
+                case .pasted: copiedOnly = false
+                case .copiedToClipboardOnly: copiedOnly = true
+                }
+
+                self.state = .completed(
+                    text: result.text,
+                    copiedOnly: copiedOnly,
+                    latencySeconds: result.latencySeconds
+                )
+                self.scheduleReset(after: self.resetCompletedDelay)
+            } catch is CancellationError {
+                self.state = .idle
+            } catch {
+                self.showFailure(error.localizedDescription)
+            }
+        }
+    }
+
+    private func showFailure(_ message: String) {
+        state = .failed(message: message)
+        scheduleReset(after: resetFailedDelay)
+    }
+
+    private func scheduleReset(after delay: Duration) {
+        resetTask?.cancel()
+        resetTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            switch self.state {
+            case .completed, .failed:
+                self.state = .idle
+            case .idle, .recording, .transcribing, .injecting:
+                break
+            }
+        }
+    }
+}
