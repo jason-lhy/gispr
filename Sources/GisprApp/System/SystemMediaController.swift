@@ -4,7 +4,6 @@ import CoreGraphics
 import Foundation
 import GisprCore
 import IOKit.hidsystem
-import os
 
 final class SystemMediaController: MediaPlaybackControllerProtocol, @unchecked Sendable {
     private static let ignoredBundleIDs: Set<String> = [
@@ -20,28 +19,13 @@ final class SystemMediaController: MediaPlaybackControllerProtocol, @unchecked S
         "com.hnc.Discord"
     ]
 
-    private let pausedAt = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
-
     func pauseIfPlaying() async -> Bool {
         guard hasActiveMediaOutput() else { return false }
-        pausedAt.withLock { $0 = ContinuousClock.now }
         await postPlayPauseMediaKey()
         return true
     }
 
     func resume() async {
-        let recordedPause = pausedAt.withLock { value -> ContinuousClock.Instant? in
-            let current = value
-            value = nil
-            return current
-        }
-
-        if let recordedPause,
-           recordedPause.duration(to: ContinuousClock.now) >= .milliseconds(500),
-           hasActiveMediaOutput() {
-            return
-        }
-
         await postPlayPauseMediaKey()
     }
 
