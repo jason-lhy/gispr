@@ -16,6 +16,7 @@ struct StoresTests {
             hotkeys: [.fnKey],
             customVocabulary: ["Gispr", "ScreenCaptureKit"],
             restoreClipboardAfterPaste: false,
+            pauseMediaDuringDictation: false,
             maxHistoryEntries: 25
         )
         try store.save(updated)
@@ -63,6 +64,7 @@ struct StoresTests {
         #expect(loadedSettings.customVocabulary == ["Gispr"])
         #expect(loadedSettings.engineMode == .geminiWithLocalFallback)
         #expect(loadedSettings.localModelPreset == .largeV3TurboCompact)
+        #expect(loadedSettings.pauseMediaDuringDictation == true)
 
         let legacyHistory = """
         [

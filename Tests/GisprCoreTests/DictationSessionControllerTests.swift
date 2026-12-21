@@ -214,15 +214,146 @@ struct DictationSessionControllerTests {
         #expect(controller.lastFailedDictation == nil)
     }
 
+    @Test func pausesAndResumesMediaDuringPushToTalkWhenEnabled() async {
+        let clip = AudioClip(wavData: Data(repeating: 5, count: 100), durationSeconds: 1.0)
+        let media = FakeMediaController(wasPlaying: true)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "Media test", modelID: "gemini-transcribe-1", latencySeconds: 0.2))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: true
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        await controller.waitForPendingWork()
+        #expect(media.pauseCallCount == 1)
+        #expect(media.resumeCallCount == 0)
+
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+        #expect(media.pauseCallCount == 1)
+        #expect(media.resumeCallCount == 1)
+    }
+
+    @Test func doesNotPauseMediaWhenSettingDisabled() async {
+        let clip = AudioClip(wavData: Data(repeating: 5, count: 100), durationSeconds: 1.0)
+        let media = FakeMediaController(wasPlaying: true)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "No pause", modelID: "gemini-transcribe-1", latencySeconds: 0.2))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: false
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(media.pauseCallCount == 0)
+        #expect(media.resumeCallCount == 0)
+    }
+
+    @Test func doesNotResumeMediaWhenNothingWasPlaying() async {
+        let clip = AudioClip(wavData: Data(repeating: 5, count: 100), durationSeconds: 1.0)
+        let media = FakeMediaController(wasPlaying: false)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "Silent", modelID: "gemini-transcribe-1", latencySeconds: 0.2))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: true
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        await controller.waitForPendingWork()
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(media.pauseCallCount == 1)
+        #expect(media.resumeCallCount == 0)
+    }
+
+    @Test func resumesMediaWhenRecordingCancelledWithEscape() async {
+        let clip = AudioClip(wavData: Data(repeating: 5, count: 100), durationSeconds: 1.0)
+        let media = FakeMediaController(wasPlaying: true)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "Cancelled", modelID: "gemini-transcribe-1", latencySeconds: 0.2))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: true
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        await controller.waitForPendingWork()
+        #expect(media.pauseCallCount == 1)
+        #expect(media.resumeCallCount == 0)
+
+        controller.handleHotkeyEvent(.escapePressed)
+        await controller.waitForPendingWork()
+        #expect(media.resumeCallCount == 1)
+        #expect(controller.state == .idle)
+    }
+
+    @Test func resumesMediaIfStopArrivesWhilePauseIsInFlight() async {
+        let clip = AudioClip(wavData: Data(repeating: 5, count: 100), durationSeconds: 1.0)
+        let media = FakeMediaController(wasPlaying: true, pauseDelay: .milliseconds(80))
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "Quick tap", modelID: "gemini-transcribe-1", latencySeconds: 0.2))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: true
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        try? await Task.sleep(for: .milliseconds(15))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 1.05))
+        await controller.waitForPendingWork()
+
+        #expect(media.pauseCallCount == 1)
+        #expect(media.resumeCallCount == 1)
+    }
+
+    @Test func quickTapBeforePauseStartsSkipsMediaIPC() async {
+        let clip = AudioClip(wavData: Data(repeating: 5, count: 100), durationSeconds: 1.0)
+        let media = FakeMediaController(wasPlaying: true)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "Tap", modelID: "gemini-transcribe-1", latencySeconds: 0.2))),
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: true
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 1.05))
+        await controller.waitForPendingWork()
+
+        #expect(media.pauseCallCount == 0)
+        #expect(media.resumeCallCount == 0)
+    }
+
     private func makeController(
         recorder: AudioRecorderProtocol,
         provider: TranscriptionProvider,
         injector: TextInjectorProtocol,
         apiKey: String?,
-        engineMode: TranscriptionEngineMode = .geminiOnly
+        engineMode: TranscriptionEngineMode = .geminiOnly,
+        mediaController: MediaPlaybackControllerProtocol? = nil,
+        pauseMediaDuringDictation: Bool = true
     ) -> DictationSessionController {
         let settingsStore = InMemorySettingsStore()
         settingsStore.settings.engineMode = engineMode
+        settingsStore.settings.pauseMediaDuringDictation = pauseMediaDuringDictation
         return DictationSessionController(
             recorder: recorder,
             provider: provider,
@@ -230,6 +361,7 @@ struct DictationSessionControllerTests {
             apiKeyReader: FakeAPIKeyReader(key: apiKey),
             settingsStore: settingsStore,
             historyStore: InMemoryHistoryStore(),
+            mediaController: mediaController,
             resetCompletedDelay: .seconds(60),
             resetFailedDelay: .seconds(60)
         )
@@ -296,6 +428,30 @@ private final class FakeInjector: TextInjectorProtocol, @unchecked Sendable {
 private struct FakeAPIKeyReader: APIKeyReader {
     let key: String?
     func readAPIKey() -> String? { key }
+}
+
+private final class FakeMediaController: MediaPlaybackControllerProtocol, @unchecked Sendable {
+    let wasPlaying: Bool
+    let pauseDelay: Duration?
+    var pauseCallCount = 0
+    var resumeCallCount = 0
+
+    init(wasPlaying: Bool, pauseDelay: Duration? = nil) {
+        self.wasPlaying = wasPlaying
+        self.pauseDelay = pauseDelay
+    }
+
+    func pauseIfPlaying() async -> Bool {
+        pauseCallCount += 1
+        if let pauseDelay {
+            try? await Task.sleep(for: pauseDelay)
+        }
+        return wasPlaying
+    }
+
+    func resume() async {
+        resumeCallCount += 1
+    }
 }
 
 private final class InMemorySettingsStore: SettingsStorage, @unchecked Sendable {

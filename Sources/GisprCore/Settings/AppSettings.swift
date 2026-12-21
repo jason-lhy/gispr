@@ -8,6 +8,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hotkeys: [HotkeyBinding]
     public var customVocabulary: [String]
     public var restoreClipboardAfterPaste: Bool
+    public var pauseMediaDuringDictation: Bool
     public var maxHistoryEntries: Int
 
     public init(
@@ -18,6 +19,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         hotkeys: [HotkeyBinding] = [.rightOption],
         customVocabulary: [String] = [],
         restoreClipboardAfterPaste: Bool = true,
+        pauseMediaDuringDictation: Bool = true,
         maxHistoryEntries: Int = 50
     ) {
         self.engineMode = engineMode
@@ -27,6 +29,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.hotkeys = Self.normalizeHotkeys(hotkeys)
         self.customVocabulary = customVocabulary
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
+        self.pauseMediaDuringDictation = pauseMediaDuringDictation
         self.maxHistoryEntries = maxHistoryEntries
     }
 
@@ -39,6 +42,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case legacyHotkey = "hotkey"
         case customVocabulary
         case restoreClipboardAfterPaste
+        case pauseMediaDuringDictation
         case maxHistoryEntries
     }
 
@@ -60,6 +64,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
         self.customVocabulary = try container.decodeIfPresent([String].self, forKey: .customVocabulary) ?? []
         self.restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
+        self.pauseMediaDuringDictation = try container.decodeIfPresent(Bool.self, forKey: .pauseMediaDuringDictation) ?? true
         self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
     }
 
@@ -72,6 +77,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(Self.normalizeHotkeys(hotkeys), forKey: .hotkeys)
         try container.encode(customVocabulary, forKey: .customVocabulary)
         try container.encode(restoreClipboardAfterPaste, forKey: .restoreClipboardAfterPaste)
+        try container.encode(pauseMediaDuringDictation, forKey: .pauseMediaDuringDictation)
         try container.encode(maxHistoryEntries, forKey: .maxHistoryEntries)
     }
 

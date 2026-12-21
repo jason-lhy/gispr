@@ -20,6 +20,11 @@ public protocol APIKeyReader: Sendable {
     func readAPIKey() -> String?
 }
 
+public protocol MediaPlaybackControllerProtocol: Sendable {
+    func pauseIfPlaying() async -> Bool
+    func resume() async
+}
+
 @MainActor
 @Observable
 public final class DictationSessionController {
@@ -35,6 +40,7 @@ public final class DictationSessionController {
     private let apiKeyReader: APIKeyReader
     private let settingsStore: SettingsStorage
     private let historyStore: HistoryStorage
+    private let mediaController: MediaPlaybackControllerProtocol?
     private let resetCompletedDelay: Duration
     private let resetFailedDelay: Duration
     private let minimumAudioDuration: TimeInterval
@@ -42,6 +48,8 @@ public final class DictationSessionController {
     private var hotkeyMachine = HotkeyStateMachine()
     private var resetTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
+    private var isMediaPausedByUs = false
+    private var mediaWorkTask: Task<Void, Never>?
 
     public init(
         recorder: AudioRecorderProtocol,
@@ -50,6 +58,7 @@ public final class DictationSessionController {
         apiKeyReader: APIKeyReader,
         settingsStore: SettingsStorage,
         historyStore: HistoryStorage,
+        mediaController: MediaPlaybackControllerProtocol? = nil,
         resetCompletedDelay: Duration = .milliseconds(1600),
         resetFailedDelay: Duration = .milliseconds(5000),
         minimumAudioDuration: TimeInterval = 0.2
@@ -60,6 +69,7 @@ public final class DictationSessionController {
         self.apiKeyReader = apiKeyReader
         self.settingsStore = settingsStore
         self.historyStore = historyStore
+        self.mediaController = mediaController
         self.resetCompletedDelay = resetCompletedDelay
         self.resetFailedDelay = resetFailedDelay
         self.minimumAudioDuration = minimumAudioDuration
@@ -109,6 +119,7 @@ public final class DictationSessionController {
         audioLevel = 0
         hotkeyMachine.reset()
         state = .idle
+        resumeMediaIfNeeded()
     }
 
     public func updateSettings(_ newSettings: AppSettings) {
@@ -154,6 +165,7 @@ public final class DictationSessionController {
 
     public func waitForPendingWork() async {
         await transcriptionTask?.value
+        await mediaWorkTask?.value
     }
 
     private func startRecording(mode: RecordingMode) {
@@ -185,6 +197,7 @@ public final class DictationSessionController {
             }
             audioLevel = 0
             state = .recording(mode: mode, startedAt: Date())
+            beginMediaPauseIfNeeded()
         } catch {
             hotkeyMachine.reset()
             showFailure("Microphone error: \(error.localizedDescription)")
@@ -200,6 +213,7 @@ public final class DictationSessionController {
         } catch {
             audioLevel = 0
             showFailure("Recording failed: \(error.localizedDescription)")
+            resumeMediaIfNeeded()
             return
         }
 
@@ -207,10 +221,12 @@ public final class DictationSessionController {
 
         guard clip.durationSeconds >= minimumAudioDuration, clip.wavData.count > 44 else {
             state = .idle
+            resumeMediaIfNeeded()
             return
         }
 
         transcribeClip(clip)
+        resumeMediaIfNeeded()
     }
 
     private func transcribeClip(_ clip: AudioClip) {
@@ -291,6 +307,38 @@ public final class DictationSessionController {
     private func hasAPIKey() -> Bool {
         guard let apiKey = apiKeyReader.readAPIKey() else { return false }
         return !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func beginMediaPauseIfNeeded() {
+        guard settings.pauseMediaDuringDictation, let mediaController else { return }
+        let previous = mediaWorkTask
+        mediaWorkTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            guard case .recording = self.state else { return }
+            guard !self.isMediaPausedByUs else { return }
+            let paused = await mediaController.pauseIfPlaying()
+            if paused {
+                if case .recording = self.state {
+                    self.isMediaPausedByUs = true
+                } else {
+                    await mediaController.resume()
+                }
+            }
+        }
+    }
+
+    private func resumeMediaIfNeeded() {
+        guard let mediaController else { return }
+        let previous = mediaWorkTask
+        mediaWorkTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            if case .recording = self.state { return }
+            guard self.isMediaPausedByUs else { return }
+            self.isMediaPausedByUs = false
+            await mediaController.resume()
+        }
     }
 
     private func showFailure(_ message: String) {
