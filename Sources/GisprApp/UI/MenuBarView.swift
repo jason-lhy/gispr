@@ -130,7 +130,7 @@ struct MenuBarView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                Text("Hold \(controller.settings.hotkey.shortLabel) to dictate, double-tap for hands-free.")
+                Text("Hold \(controller.settings.hotkeysSummary) to dictate, double-tap for hands-free.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

@@ -38,7 +38,7 @@ struct HotkeyMatcherTests {
         #expect(matcher.process(.mouseDown(buttonNumber: 4, modifiers: [], at: 0.5)) == .ignore)
         #expect(matcher.process(.mouseDown(buttonNumber: 3, modifiers: [], at: 1.0)) == HotkeyMatchResult(event: .hotkeyDown(at: 1.0), shouldConsume: true))
         #expect(matcher.process(.mouseUp(buttonNumber: 3, modifiers: [], at: 1.7)) == HotkeyMatchResult(event: .hotkeyUp(at: 1.7), shouldConsume: true))
-        #expect(matcher.binding.displayName == "Mouse Button 4 (Back)")
+        #expect(matcher.bindings.first?.displayName == "Mouse Button 4 (Back)")
     }
 
     @Test func modifierMouseButtonRequiresExactModifiers() {
@@ -55,5 +55,17 @@ struct HotkeyMatcherTests {
     @Test func escapeEmitsEscapePressedWithoutConsuming() {
         var matcher = HotkeyMatcher(binding: .mouseButton5)
         #expect(matcher.process(.keyDown(keyCode: 53, modifiers: [], isRepeat: false, at: 1.0)) == HotkeyMatchResult(event: .escapePressed, shouldConsume: false))
+    }
+
+    @Test func multipleBindingsTriggerIndependentlyAndTrackActiveBinding() {
+        var matcher = HotkeyMatcher(bindings: [.rightOption, .mouseButton4])
+
+        #expect(matcher.process(.flagsChanged(keyCode: 61, modifiers: [.option], at: 1.0)) == HotkeyMatchResult(event: .hotkeyDown(at: 1.0), shouldConsume: false))
+        #expect(matcher.process(.mouseDown(buttonNumber: 3, modifiers: [.option], at: 1.2)) == .ignore)
+        #expect(matcher.process(.flagsChanged(keyCode: 61, modifiers: [], at: 1.5)) == HotkeyMatchResult(event: .hotkeyUp(at: 1.5), shouldConsume: false))
+
+        #expect(matcher.process(.mouseDown(buttonNumber: 3, modifiers: [], at: 2.0)) == HotkeyMatchResult(event: .hotkeyDown(at: 2.0), shouldConsume: true))
+        #expect(matcher.process(.flagsChanged(keyCode: 61, modifiers: [.option], at: 2.2)) == .ignore)
+        #expect(matcher.process(.mouseUp(buttonNumber: 3, modifiers: [], at: 2.6)) == HotkeyMatchResult(event: .hotkeyUp(at: 2.6), shouldConsume: true))
     }
 }

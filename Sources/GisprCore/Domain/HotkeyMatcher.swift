@@ -21,15 +21,27 @@ public struct HotkeyMatchResult: Equatable, Sendable {
 }
 
 public struct HotkeyMatcher: Sendable {
-    public var binding: HotkeyBinding
-    private var isPressed = false
+    public var bindings: [HotkeyBinding] {
+        didSet {
+            if bindings.isEmpty {
+                bindings = [.rightOption]
+            }
+            activeBindingIndex = nil
+        }
+    }
+
+    private var activeBindingIndex: Int?
+
+    public init(bindings: [HotkeyBinding]) {
+        self.bindings = bindings.isEmpty ? [.rightOption] : bindings
+    }
 
     public init(binding: HotkeyBinding) {
-        self.binding = binding
+        self.bindings = [binding]
     }
 
     public mutating func reset() {
-        isPressed = false
+        activeBindingIndex = nil
     }
 
     public mutating func process(_ input: RawInputEvent) -> HotkeyMatchResult {
@@ -39,96 +51,79 @@ public struct HotkeyMatcher: Sendable {
             return HotkeyMatchResult(event: .escapePressed, shouldConsume: false)
         }
 
+        if let activeIndex = activeBindingIndex, activeIndex < bindings.count {
+            let result = processActive(input, binding: bindings[activeIndex])
+            if case .hotkeyUp = result.event {
+                activeBindingIndex = nil
+            }
+            return result
+        }
+
+        for (index, binding) in bindings.enumerated() {
+            if let result = matchDown(input, binding: binding) {
+                activeBindingIndex = index
+                return result
+            }
+        }
+
+        return .ignore
+    }
+
+    private func matchDown(_ input: RawInputEvent, binding: HotkeyBinding) -> HotkeyMatchResult? {
+        switch (binding, input) {
+        case (.modifier(let targetKeyCode, let kind), .flagsChanged(let keyCode, let modifiers, let timestamp)):
+            guard keyCode == targetKeyCode, modifiers.contains(kind.modifierFlag) else { return nil }
+            return HotkeyMatchResult(event: .hotkeyDown(at: timestamp), shouldConsume: false)
+
+        case (.keyCombo(let targetKeyCode, let targetModifiers), .keyDown(let keyCode, let modifiers, let isRepeat, let timestamp)):
+            guard keyCode == targetKeyCode, !isRepeat, modifiers.matches(required: targetModifiers) else { return nil }
+            return HotkeyMatchResult(event: .hotkeyDown(at: timestamp), shouldConsume: true)
+
+        case (.mouseButton(let targetButton, let targetModifiers), .mouseDown(let buttonNumber, let modifiers, let timestamp)):
+            guard buttonNumber == targetButton, modifiers.matches(required: targetModifiers) else { return nil }
+            return HotkeyMatchResult(event: .hotkeyDown(at: timestamp), shouldConsume: true)
+
+        default:
+            return nil
+        }
+    }
+
+    private func processActive(_ input: RawInputEvent, binding: HotkeyBinding) -> HotkeyMatchResult {
         switch binding {
         case .modifier(let targetKeyCode, let kind):
-            return processModifier(input, targetKeyCode: targetKeyCode, kind: kind)
-        case .keyCombo(let targetKeyCode, let targetModifiers):
-            return processKeyCombo(input, targetKeyCode: targetKeyCode, targetModifiers: targetModifiers)
-        case .mouseButton(let targetButton, let targetModifiers):
-            return processMouseButton(input, targetButton: targetButton, targetModifiers: targetModifiers)
-        }
-    }
-
-    private mutating func processModifier(
-        _ input: RawInputEvent,
-        targetKeyCode: UInt16,
-        kind: ModifierKind
-    ) -> HotkeyMatchResult {
-        switch input {
-        case .flagsChanged(let keyCode, let modifiers, let timestamp):
-            guard keyCode == targetKeyCode else { return .ignore }
-            let pressedNow = modifiers.contains(kind.modifierFlag)
-            if pressedNow && !isPressed {
-                isPressed = true
-                return HotkeyMatchResult(event: .hotkeyDown(at: timestamp), shouldConsume: false)
-            } else if !pressedNow && isPressed {
-                isPressed = false
+            switch input {
+            case .flagsChanged(let keyCode, let modifiers, let timestamp):
+                guard keyCode == targetKeyCode, !modifiers.contains(kind.modifierFlag) else { return .ignore }
                 return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: false)
+            case .keyDown:
+                return HotkeyMatchResult(event: .otherKeyPressed, shouldConsume: false)
+            default:
+                return .ignore
             }
-            return .ignore
 
-        case .keyDown:
-            guard isPressed else { return .ignore }
-            return HotkeyMatchResult(event: .otherKeyPressed, shouldConsume: false)
-
-        default:
-            return .ignore
-        }
-    }
-
-    private mutating func processKeyCombo(
-        _ input: RawInputEvent,
-        targetKeyCode: UInt16,
-        targetModifiers: HotkeyModifiers
-    ) -> HotkeyMatchResult {
-        switch input {
-        case .keyDown(let keyCode, let modifiers, let isRepeat, let timestamp):
-            guard keyCode == targetKeyCode else { return .ignore }
-            if isRepeat && isPressed {
+        case .keyCombo(let targetKeyCode, let targetModifiers):
+            switch input {
+            case .keyDown(let keyCode, _, let isRepeat, _):
+                guard keyCode == targetKeyCode, isRepeat else { return .ignore }
                 return HotkeyMatchResult(event: nil, shouldConsume: true)
-            }
-            guard !isPressed, modifiers.matches(required: targetModifiers) else {
+            case .keyUp(let keyCode, _, let timestamp):
+                guard keyCode == targetKeyCode else { return .ignore }
+                return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: true)
+            case .flagsChanged(_, let modifiers, let timestamp):
+                guard !targetModifiers.isEmpty, !modifiers.isSuperset(of: targetModifiers) else { return .ignore }
+                return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: false)
+            default:
                 return .ignore
             }
-            isPressed = true
-            return HotkeyMatchResult(event: .hotkeyDown(at: timestamp), shouldConsume: true)
 
-        case .keyUp(let keyCode, _, let timestamp):
-            guard keyCode == targetKeyCode, isPressed else { return .ignore }
-            isPressed = false
-            return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: true)
-
-        case .flagsChanged(_, let modifiers, let timestamp):
-            guard isPressed, !targetModifiers.isEmpty, !modifiers.isSuperset(of: targetModifiers) else {
+        case .mouseButton(let targetButton, _):
+            switch input {
+            case .mouseUp(let buttonNumber, _, let timestamp):
+                guard buttonNumber == targetButton else { return .ignore }
+                return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: true)
+            default:
                 return .ignore
             }
-            isPressed = false
-            return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: false)
-
-        default:
-            return .ignore
-        }
-    }
-
-    private mutating func processMouseButton(
-        _ input: RawInputEvent,
-        targetButton: Int,
-        targetModifiers: HotkeyModifiers
-    ) -> HotkeyMatchResult {
-        switch input {
-        case .mouseDown(let buttonNumber, let modifiers, let timestamp):
-            guard buttonNumber == targetButton else { return .ignore }
-            guard !isPressed, modifiers.matches(required: targetModifiers) else { return .ignore }
-            isPressed = true
-            return HotkeyMatchResult(event: .hotkeyDown(at: timestamp), shouldConsume: true)
-
-        case .mouseUp(let buttonNumber, _, let timestamp):
-            guard buttonNumber == targetButton, isPressed else { return .ignore }
-            isPressed = false
-            return HotkeyMatchResult(event: .hotkeyUp(at: timestamp), shouldConsume: true)
-
-        default:
-            return .ignore
         }
     }
 }

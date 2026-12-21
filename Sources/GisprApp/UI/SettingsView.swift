@@ -9,7 +9,7 @@ struct SettingsView: View {
     let launchAtLogin: LaunchAtLoginManager
     let localModels: LocalModelManager
     let keychain: KeychainStore
-    let onHotkeyChanged: (HotkeyBinding) -> Void
+    let onHotkeysChanged: ([HotkeyBinding]) -> Void
     let onHotkeyRecordingChanged: (Bool) -> Void
     let onPermissionsRefreshed: () -> Void
 
@@ -232,9 +232,9 @@ struct SettingsView: View {
 
     private var dictationTab: some View {
         Form {
-            Section("Hotkey") {
+            Section("Hotkeys") {
                 HotkeyRecorderView(
-                    binding: hotkeyBinding,
+                    bindings: hotkeysBinding,
                     accessibilityTrusted: permissions.accessibilityTrusted,
                     onRecordingStateChanged: onHotkeyRecordingChanged
                 )
@@ -459,14 +459,15 @@ struct SettingsView: View {
         )
     }
 
-    private var hotkeyBinding: Binding<HotkeyBinding> {
+    private var hotkeysBinding: Binding<[HotkeyBinding]> {
         Binding(
-            get: { controller.settings.hotkey },
+            get: { controller.settings.hotkeys },
             set: { newValue in
+                let normalized = AppSettings.normalizeHotkeys(newValue)
                 var updated = controller.settings
-                updated.hotkey = newValue
+                updated.hotkeys = normalized
                 controller.updateSettings(updated)
-                onHotkeyChanged(newValue)
+                onHotkeysChanged(normalized)
             }
         )
     }

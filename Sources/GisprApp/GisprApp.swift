@@ -35,7 +35,7 @@ final class AppContainer {
             settingsProvider: { controller.settings },
             store: MeetingStore()
         )
-        self.hotkeyMonitor = GlobalHotkeyMonitor(binding: controller.settings.hotkey) { [weak controller] event in
+        self.hotkeyMonitor = GlobalHotkeyMonitor(bindings: controller.settings.hotkeys) { [weak controller] event in
             controller?.handleHotkeyEvent(event)
         }
         self.hudController = FloatingHUDController(controller: controller)
@@ -84,8 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             launchAtLogin: container.launchAtLogin,
             localModels: container.localModels,
             keychain: container.keychain,
-            onHotkeyChanged: { [weak self] newBinding in
-                self?.container.hotkeyMonitor.updateBinding(newBinding)
+            onHotkeysChanged: { [weak self] newBindings in
+                self?.container.hotkeyMonitor.updateBindings(newBindings)
             },
             onHotkeyRecordingChanged: { [weak self] isRecording in
                 self?.container.hotkeyMonitor.setSuspended(isRecording)

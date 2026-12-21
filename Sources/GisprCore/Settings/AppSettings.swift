@@ -5,7 +5,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var localModelPreset: LocalWhisperModelPreset
     public var modelPreset: GeminiModelPreset
     public var customModelID: String
-    public var hotkey: HotkeyBinding
+    public var hotkeys: [HotkeyBinding]
     public var customVocabulary: [String]
     public var restoreClipboardAfterPaste: Bool
     public var maxHistoryEntries: Int
@@ -15,7 +15,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         localModelPreset: LocalWhisperModelPreset = .largeV3TurboCompact,
         modelPreset: GeminiModelPreset = .transcribeSmart,
         customModelID: String = "",
-        hotkey: HotkeyBinding = .rightOption,
+        hotkeys: [HotkeyBinding] = [.rightOption],
         customVocabulary: [String] = [],
         restoreClipboardAfterPaste: Bool = true,
         maxHistoryEntries: Int = 50
@@ -24,10 +24,22 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.localModelPreset = localModelPreset
         self.modelPreset = modelPreset
         self.customModelID = customModelID
-        self.hotkey = hotkey
+        self.hotkeys = Self.normalizeHotkeys(hotkeys)
         self.customVocabulary = customVocabulary
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
         self.maxHistoryEntries = maxHistoryEntries
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case engineMode
+        case localModelPreset
+        case modelPreset
+        case customModelID
+        case hotkeys
+        case legacyHotkey = "hotkey"
+        case customVocabulary
+        case restoreClipboardAfterPaste
+        case maxHistoryEntries
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,10 +48,35 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.localModelPreset = try container.decodeIfPresent(LocalWhisperModelPreset.self, forKey: .localModelPreset) ?? .largeV3TurboCompact
         self.modelPreset = try container.decodeIfPresent(GeminiModelPreset.self, forKey: .modelPreset) ?? .transcribeSmart
         self.customModelID = try container.decodeIfPresent(String.self, forKey: .customModelID) ?? ""
-        self.hotkey = try container.decodeIfPresent(HotkeyBinding.self, forKey: .hotkey) ?? .rightOption
+
+        if let decodedList = try container.decodeIfPresent([HotkeyBinding].self, forKey: .hotkeys),
+           !decodedList.isEmpty {
+            self.hotkeys = Self.normalizeHotkeys(decodedList)
+        } else if let legacy = try container.decodeIfPresent(HotkeyBinding.self, forKey: .legacyHotkey) {
+            self.hotkeys = [legacy]
+        } else {
+            self.hotkeys = [.rightOption]
+        }
+
         self.customVocabulary = try container.decodeIfPresent([String].self, forKey: .customVocabulary) ?? []
         self.restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
         self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(engineMode, forKey: .engineMode)
+        try container.encode(localModelPreset, forKey: .localModelPreset)
+        try container.encode(modelPreset, forKey: .modelPreset)
+        try container.encode(customModelID, forKey: .customModelID)
+        try container.encode(Self.normalizeHotkeys(hotkeys), forKey: .hotkeys)
+        try container.encode(customVocabulary, forKey: .customVocabulary)
+        try container.encode(restoreClipboardAfterPaste, forKey: .restoreClipboardAfterPaste)
+        try container.encode(maxHistoryEntries, forKey: .maxHistoryEntries)
+    }
+
+    public var hotkeysSummary: String {
+        hotkeys.map(\.shortLabel).joined(separator: " / ")
     }
 
     public var resolvedModelID: String {
@@ -56,6 +93,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public var normalizedVocabulary: [String] {
         Self.normalizeVocabulary(customVocabulary)
+    }
+
+    public static func normalizeHotkeys(_ items: [HotkeyBinding]) -> [HotkeyBinding] {
+        var seen = Set<HotkeyBinding>()
+        var result: [HotkeyBinding] = []
+        for item in items {
+            guard seen.insert(item).inserted else { continue }
+            result.append(item)
+        }
+        return result.isEmpty ? [.rightOption] : result
     }
 
     public static func normalizeVocabulary(_ items: [String], limit: Int = 1000) -> [String] {

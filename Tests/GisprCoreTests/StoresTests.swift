@@ -13,7 +13,7 @@ struct StoresTests {
         let updated = AppSettings(
             modelPreset: .custom,
             customModelID: "gemini-3.5-flash-lite",
-            hotkey: .fnKey,
+            hotkeys: [.fnKey],
             customVocabulary: ["Gispr", "ScreenCaptureKit"],
             restoreClipboardAfterPaste: false,
             maxHistoryEntries: 25
@@ -59,7 +59,7 @@ struct StoresTests {
 
         let loadedSettings = SettingsStore(directory: dir).load()
         #expect(loadedSettings.modelPreset == .flashLite)
-        #expect(loadedSettings.hotkey == .fnKey)
+        #expect(loadedSettings.hotkeys == [.fnKey])
         #expect(loadedSettings.customVocabulary == ["Gispr"])
         #expect(loadedSettings.engineMode == .geminiWithLocalFallback)
         #expect(loadedSettings.localModelPreset == .largeV3TurboCompact)
@@ -90,12 +90,12 @@ struct StoresTests {
 
         let store = SettingsStore(directory: dir)
         var settings = AppSettings()
-        settings.hotkey = .mouseButton(buttonNumber: 3, modifiers: [.option])
+        settings.hotkeys = [.mouseButton(buttonNumber: 3, modifiers: [.option]), .rightOption]
         try store.save(settings)
-        #expect(store.load().hotkey == .mouseButton(buttonNumber: 3, modifiers: [.option]))
+        #expect(store.load().hotkeys == [.mouseButton(buttonNumber: 3, modifiers: [.option]), .rightOption])
 
-        settings.hotkey = .keyCombo(keyCode: 49, modifiers: [.control, .shift])
+        settings.hotkeys = [.keyCombo(keyCode: 49, modifiers: [.control, .shift])]
         try store.save(settings)
-        #expect(store.load().hotkey == .keyCombo(keyCode: 49, modifiers: [.control, .shift]))
+        #expect(store.load().hotkeys == [.keyCombo(keyCode: 49, modifiers: [.control, .shift])])
     }
 }

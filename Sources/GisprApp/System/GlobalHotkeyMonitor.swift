@@ -20,8 +20,8 @@ final class GlobalHotkeyMonitor {
         let onEvent: @Sendable (HotkeyEvent) -> Void
         private let tapRef = OSAllocatedUnfairLock<UncheckedMachPort?>(initialState: nil)
 
-        init(binding: HotkeyBinding, onEvent: @escaping @Sendable (HotkeyEvent) -> Void) {
-            self.lock = OSAllocatedUnfairLock(initialState: Storage(matcher: HotkeyMatcher(binding: binding)))
+        init(bindings: [HotkeyBinding], onEvent: @escaping @Sendable (HotkeyEvent) -> Void) {
+            self.lock = OSAllocatedUnfairLock(initialState: Storage(matcher: HotkeyMatcher(bindings: bindings)))
             self.onEvent = onEvent
         }
 
@@ -94,17 +94,17 @@ final class GlobalHotkeyMonitor {
     private var fallbackMonitors: [Any] = []
     private(set) var isUsingEventTap = false
 
-    init(binding: HotkeyBinding, onEvent: @escaping @MainActor (HotkeyEvent) -> Void) {
-        self.tapState = TapState(binding: binding) { event in
+    init(bindings: [HotkeyBinding], onEvent: @escaping @MainActor (HotkeyEvent) -> Void) {
+        self.tapState = TapState(bindings: bindings) { event in
             Task { @MainActor in
                 onEvent(event)
             }
         }
     }
 
-    func updateBinding(_ newBinding: HotkeyBinding) {
+    func updateBindings(_ newBindings: [HotkeyBinding]) {
         tapState.lock.withLock { state in
-            state.matcher.binding = newBinding
+            state.matcher.bindings = newBindings
             state.matcher.reset()
         }
     }
