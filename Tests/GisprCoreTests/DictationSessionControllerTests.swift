@@ -342,6 +342,55 @@ struct DictationSessionControllerTests {
         #expect(media.resumeCallCount == 0)
     }
 
+    @Test func silentWAVClipSkipsTranscriptionAndResumesMedia() async {
+        let silentWAV = WAVEncoder.encodePCM16Mono(samples: Array(repeating: 0, count: 16_000), sampleRate: 16_000)
+        let clip = AudioClip(wavData: silentWAV, durationSeconds: 1.0)
+        let provider = FakeProvider(result: .success(TranscriptionResult(text: "Should not run", modelID: "m", latencySeconds: 0.1)))
+        let media = FakeMediaController(wasPlaying: true)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: provider,
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123",
+            mediaController: media,
+            pauseMediaDuringDictation: true
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        await controller.waitForPendingWork()
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(provider.callCount == 0)
+        #expect(media.resumeCallCount == 1)
+        #expect(controller.state == .idle)
+    }
+
+    @Test func deleteHistoryEntryRemovesSingleItem() async {
+        let clip = AudioClip(wavData: Data(repeating: 1, count: 100), durationSeconds: 1.0)
+        let provider = FakeProvider(result: .success(TranscriptionResult(text: "First", modelID: "m", latencySeconds: 0.1)))
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: provider,
+            injector: FakeInjector(outcome: .pasted),
+            apiKey: "key-123"
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        provider.result = .success(TranscriptionResult(text: "Second", modelID: "m", latencySeconds: 0.1))
+        controller.handleHotkeyEvent(.hotkeyDown(at: 3.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 4.0))
+        await controller.waitForPendingWork()
+
+        #expect(controller.history.map(\.text) == ["Second", "First"])
+        let firstID = controller.history[1].id
+        controller.deleteHistoryEntry(id: firstID)
+        #expect(controller.history.map(\.text) == ["Second"])
+    }
+
     private func makeController(
         recorder: AudioRecorderProtocol,
         provider: TranscriptionProvider,
@@ -466,6 +515,10 @@ private final class InMemoryHistoryStore: HistoryStorage, @unchecked Sendable {
     func append(_ entry: HistoryEntry, maxEntries: Int) throws -> [HistoryEntry] {
         entries.insert(entry, at: 0)
         entries = Array(entries.prefix(maxEntries))
+        return entries
+    }
+    func delete(id: UUID) throws -> [HistoryEntry] {
+        entries.removeAll { $0.id == id }
         return entries
     }
     func clear() throws { entries = [] }

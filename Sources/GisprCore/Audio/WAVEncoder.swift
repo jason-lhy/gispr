@@ -84,6 +84,18 @@ public enum WAVEncoder {
         return []
     }
 
+    public static func rmsLevel(ofWAVData wavData: Data) -> Float? {
+        let samples = decodePCM16MonoToFloats(wavData)
+        guard !samples.isEmpty else { return nil }
+
+        var sumSquares: Double = 0
+        for sample in samples {
+            let value = Double(sample)
+            sumSquares += value * value
+        }
+        return Float(sqrt(sumSquares / Double(samples.count)))
+    }
+
     private static func appendLE<T: FixedWidthInteger>(_ data: inout Data, _ value: T) {
         var littleEndian = value.littleEndian
         withUnsafeBytes(of: &littleEndian) { data.append(contentsOf: $0) }

@@ -250,10 +250,16 @@ public enum KeyCodeNames {
         54: "Right ⌘", 55: "Left ⌘", 56: "Left ⇧", 58: "Left ⌥",
         59: "Left ⌃", 60: "Right ⇧", 61: "Right ⌥", 62: "Right ⌃", 63: "Fn",
         64: "F17", 79: "F18", 80: "F19", 90: "F20",
+        65: "Numpad .", 67: "Numpad *", 69: "Numpad +", 71: "Clear",
+        75: "Numpad /", 76: "Numpad Enter", 78: "Numpad -", 81: "Numpad =",
+        82: "Numpad 0", 83: "Numpad 1", 84: "Numpad 2", 85: "Numpad 3",
+        86: "Numpad 4", 87: "Numpad 5", 88: "Numpad 6", 89: "Numpad 7",
+        91: "Numpad 8", 92: "Numpad 9",
         96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9",
         103: "F11", 105: "F13", 106: "F16", 107: "F14", 109: "F10",
-        111: "F12", 113: "F15", 117: "Forward Delete", 118: "F4",
-        120: "F2", 122: "F1",
+        111: "F12", 113: "F15", 114: "Insert", 115: "Home", 116: "Page Up",
+        117: "Forward Delete", 118: "F4", 119: "End",
+        120: "F2", 121: "Page Down", 122: "F1",
         123: "←", 124: "→", 125: "↓", 126: "↑",
     ]
 }

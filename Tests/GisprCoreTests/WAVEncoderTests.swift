@@ -46,6 +46,17 @@ struct WAVEncoderTests {
         #expect(floats[3] == -1.0)
     }
 
+    @Test func computesRMSLevelOfWAVData() {
+        let silentWAV = WAVEncoder.encodePCM16Mono(samples: Array(repeating: 0, count: 160), sampleRate: 16_000)
+        #expect(WAVEncoder.rmsLevel(ofWAVData: silentWAV) == 0.0)
+
+        let loudWAV = WAVEncoder.encodePCM16Mono(samples: Array(repeating: 8_192, count: 160), sampleRate: 16_000)
+        let rms = WAVEncoder.rmsLevel(ofWAVData: loudWAV) ?? 0
+        #expect(rms > 0.2 && rms < 0.3)
+
+        #expect(WAVEncoder.rmsLevel(ofWAVData: Data([1, 2, 3, 4])) == nil)
+    }
+
     private func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
         UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
     }

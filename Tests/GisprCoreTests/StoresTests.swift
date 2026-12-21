@@ -37,6 +37,10 @@ struct StoresTests {
         #expect(third.map(\.text) == ["Third", "Second"])
         #expect(store.load().map(\.text) == ["Third", "Second"])
 
+        let afterDelete = try store.delete(id: third[0].id)
+        #expect(afterDelete.map(\.text) == ["Second"])
+        #expect(store.load().map(\.text) == ["Second"])
+
         try store.clear()
         #expect(store.load().isEmpty)
     }

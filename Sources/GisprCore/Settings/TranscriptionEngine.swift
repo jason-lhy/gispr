@@ -58,6 +58,19 @@ public enum LocalWhisperModelPreset: String, CaseIterable, Codable, Sendable, Id
         }
     }
 
+    public var shortLabel: String {
+        switch self {
+        case .largeV3TurboCompact: "Whisper Turbo 632MB"
+        case .largeV3Turbo: "Whisper Turbo 954MB"
+        case .small: "Whisper Small"
+        case .base: "Whisper Base"
+        }
+    }
+
+    public static func displayModelLabel(for modelID: String) -> String {
+        allCases.first { $0.variantID == modelID }?.shortLabel ?? modelID
+    }
+
     public var subtitle: String {
         switch self {
         case .largeV3TurboCompact: "Best balance of mixed Chinese-English accuracy and memory."

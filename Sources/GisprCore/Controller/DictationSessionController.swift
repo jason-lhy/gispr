@@ -44,6 +44,7 @@ public final class DictationSessionController {
     private let resetCompletedDelay: Duration
     private let resetFailedDelay: Duration
     private let minimumAudioDuration: TimeInterval
+    private let minimumAudioRMS: Float
 
     private var hotkeyMachine = HotkeyStateMachine()
     private var resetTask: Task<Void, Never>?
@@ -61,7 +62,8 @@ public final class DictationSessionController {
         mediaController: MediaPlaybackControllerProtocol? = nil,
         resetCompletedDelay: Duration = .milliseconds(1600),
         resetFailedDelay: Duration = .milliseconds(5000),
-        minimumAudioDuration: TimeInterval = 0.2
+        minimumAudioDuration: TimeInterval = 0.2,
+        minimumAudioRMS: Float = 0.003
     ) {
         self.recorder = recorder
         self.provider = provider
@@ -73,6 +75,7 @@ public final class DictationSessionController {
         self.resetCompletedDelay = resetCompletedDelay
         self.resetFailedDelay = resetFailedDelay
         self.minimumAudioDuration = minimumAudioDuration
+        self.minimumAudioRMS = minimumAudioRMS
         self.settings = settingsStore.load()
         self.history = historyStore.load()
     }
@@ -137,6 +140,14 @@ public final class DictationSessionController {
     public func clearHistory() {
         history = []
         try? historyStore.clear()
+    }
+
+    public func deleteHistoryEntry(id: UUID) {
+        if let updated = try? historyStore.delete(id: id) {
+            history = updated
+        } else {
+            history.removeAll { $0.id == id }
+        }
     }
 
     public func retryLastFailedDictation() {
@@ -220,6 +231,12 @@ public final class DictationSessionController {
         audioLevel = 0
 
         guard clip.durationSeconds >= minimumAudioDuration, clip.wavData.count > 44 else {
+            state = .idle
+            resumeMediaIfNeeded()
+            return
+        }
+
+        if let rms = WAVEncoder.rmsLevel(ofWAVData: clip.wavData), rms < minimumAudioRMS {
             state = .idle
             resumeMediaIfNeeded()
             return

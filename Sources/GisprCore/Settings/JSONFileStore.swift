@@ -56,6 +56,7 @@ public struct SettingsStore: SettingsStorage {
 public protocol HistoryStorage: Sendable {
     func load() -> [HistoryEntry]
     func append(_ entry: HistoryEntry, maxEntries: Int) throws -> [HistoryEntry]
+    func delete(id: UUID) throws -> [HistoryEntry]
     func clear() throws
 }
 
@@ -77,6 +78,13 @@ public struct HistoryStore: HistoryStorage {
         if entries.count > cap {
             entries = Array(entries.prefix(cap))
         }
+        try store.save(entries)
+        return entries
+    }
+
+    public func delete(id: UUID) throws -> [HistoryEntry] {
+        var entries = load()
+        entries.removeAll { $0.id == id }
         try store.save(entries)
         return entries
     }
