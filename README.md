@@ -53,7 +53,7 @@ To run unit tests, build, verify signing, and run a 2-second launch smoke test:
 ## Architecture
 
 - `Sources/GisprCore` holds pure domain types, `HotkeyStateMachine`, `WAVEncoder`, `GeminiTranscriptionProvider`, `JSONFileStore`, and `DictationSessionController`.
-- `Sources/GisprApp` holds thin macOS adapters for `AVAudioEngine`, `NSEvent` / `CGEventTap` hotkey monitoring, `CGEvent` + `NSPasteboard` pasting, `MediaRemote` playback pause/resume, Keychain storage, permissions, floating HUD panel, menu bar UI, and the Studio Sidebar SwiftUI workspace.
+- `Sources/GisprApp` holds thin macOS adapters for `AVAudioEngine`, `NSEvent` / `CGEventTap` hotkey monitoring, `CGEvent` + `NSPasteboard` pasting, `CoreAudio` + media key playback pause/resume, Keychain storage, permissions, floating HUD panel, menu bar UI, and the Studio Sidebar SwiftUI workspace.
 - `Tests/GisprCoreTests` covers WAV encoding, hotkey transitions, Gemini request/error mapping, session lifecycle, and atomic JSON storage.
 
 ## Roadmap

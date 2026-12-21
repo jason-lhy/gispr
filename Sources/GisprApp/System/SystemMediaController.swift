@@ -1,76 +1,178 @@
-import Dispatch
+import AppKit
+import CoreAudio
+import CoreGraphics
 import Foundation
 import GisprCore
+import IOKit.hidsystem
 import os
 
 final class SystemMediaController: MediaPlaybackControllerProtocol, @unchecked Sendable {
-    private typealias IsPlayingFn = @convention(c) (DispatchQueue, @escaping @convention(block) (Bool) -> Void) -> Void
-    private typealias SendCommandFn = @convention(c) (UInt32, CFDictionary?) -> UInt8
+    private static let ignoredBundleIDs: Set<String> = [
+        "com.gispr.app",
+        "com.apple.systemsoundserver",
+        "com.apple.coreaudiod",
+        "com.apple.Siri",
+        "com.apple.AccessibilityVisualsAgent",
+        "com.apple.audio.AudioComponentRegistrar",
+        "com.apple.FaceTime",
+        "us.zoom.xos",
+        "com.microsoft.teams2",
+        "com.hnc.Discord"
+    ]
 
-    private static let commandPlay: UInt32 = 0
-    private static let commandPause: UInt32 = 1
-
-    private let frameworkHandle: UnsafeMutableRawPointer?
-    private let getIsPlayingFn: IsPlayingFn?
-    private let sendCommandFn: SendCommandFn?
-    private let callbackQueue = DispatchQueue(label: "com.gispr.mediaremote", qos: .userInitiated)
-
-    init() {
-        let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
-        self.frameworkHandle = handle
-        if let handle {
-            if let sym = dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") {
-                self.getIsPlayingFn = unsafeBitCast(sym, to: IsPlayingFn.self)
-            } else {
-                self.getIsPlayingFn = nil
-            }
-            if let sym = dlsym(handle, "MRMediaRemoteSendCommand") {
-                self.sendCommandFn = unsafeBitCast(sym, to: SendCommandFn.self)
-            } else {
-                self.sendCommandFn = nil
-            }
-        } else {
-            self.getIsPlayingFn = nil
-            self.sendCommandFn = nil
-        }
-    }
+    private let pausedAt = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
 
     func pauseIfPlaying() async -> Bool {
-        guard let sendCommandFn else { return false }
-        let isPlaying = await isNowPlaying()
-        guard isPlaying else { return false }
-        _ = sendCommandFn(Self.commandPause, nil)
+        guard hasActiveMediaOutput() else { return false }
+        pausedAt.withLock { $0 = ContinuousClock.now }
+        await postPlayPauseMediaKey()
         return true
     }
 
     func resume() async {
-        guard let sendCommandFn else { return }
-        _ = sendCommandFn(Self.commandPlay, nil)
+        let recordedPause = pausedAt.withLock { value -> ContinuousClock.Instant? in
+            let current = value
+            value = nil
+            return current
+        }
+
+        if let recordedPause,
+           recordedPause.duration(to: ContinuousClock.now) >= .milliseconds(500),
+           hasActiveMediaOutput() {
+            return
+        }
+
+        await postPlayPauseMediaKey()
     }
 
-    private func isNowPlaying() async -> Bool {
-        guard let getIsPlayingFn else { return false }
-        let queue = callbackQueue
+    private func hasActiveMediaOutput() -> Bool {
+        if let active = activeOutputBundleIDs() {
+            return active.contains { !Self.ignoredBundleIDs.contains($0) }
+        }
+        return isDefaultOutputRunningSomewhere()
+    }
 
-        return await withCheckedContinuation { continuation in
-            let resumed = OSAllocatedUnfairLock(initialState: false)
-            let finish: @Sendable (Bool) -> Void = { value in
-                let shouldResume = resumed.withLock { alreadyResumed -> Bool in
-                    if alreadyResumed { return false }
-                    alreadyResumed = true
-                    return true
-                }
-                if shouldResume {
-                    continuation.resume(returning: value)
-                }
+    private func activeOutputBundleIDs() -> [String]? {
+        var propertySize: UInt32 = 0
+        var processListAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        let systemObject = AudioObjectID(kAudioObjectSystemObject)
+        let sizeStatus = AudioObjectGetPropertyDataSize(systemObject, &processListAddress, 0, nil, &propertySize)
+        guard sizeStatus == noErr else { return nil }
+        guard propertySize > 0 else { return [] }
+
+        let count = Int(propertySize) / MemoryLayout<AudioObjectID>.size
+        var processObjects = [AudioObjectID](repeating: 0, count: count)
+        let listStatus = AudioObjectGetPropertyData(
+            systemObject,
+            &processListAddress,
+            0,
+            nil,
+            &propertySize,
+            &processObjects
+        )
+        guard listStatus == noErr else { return nil }
+
+        var result: [String] = []
+        var runningAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyIsRunningOutput,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var bundleIDAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyBundleID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        for objectID in processObjects {
+            var isRunningOutput: UInt32 = 0
+            var runningSize = UInt32(MemoryLayout<UInt32>.size)
+            let runningStatus = AudioObjectGetPropertyData(
+                objectID,
+                &runningAddress,
+                0,
+                nil,
+                &runningSize,
+                &isRunningOutput
+            )
+            guard runningStatus == noErr, isRunningOutput != 0 else { continue }
+
+            var unmanagedBundleID: Unmanaged<CFString>?
+            var bundleSize = UInt32(MemoryLayout<CFString?>.size)
+            let bundleStatus = AudioObjectGetPropertyData(
+                objectID,
+                &bundleIDAddress,
+                0,
+                nil,
+                &bundleSize,
+                &unmanagedBundleID
+            )
+            if bundleStatus == noErr, let cfBundleID = unmanagedBundleID?.takeRetainedValue() {
+                result.append(cfBundleID as String)
+            } else {
+                result.append("unknown")
             }
+        }
 
-            queue.asyncAfter(deadline: .now() + .milliseconds(300)) {
-                finish(false)
-            }
+        return result
+    }
 
-            getIsPlayingFn(queue) { playing in
-                finish(playing)
+    private func isDefaultOutputRunningSomewhere() -> Bool {
+        var deviceID = AudioDeviceID(0)
+        var deviceSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var deviceAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let systemObject = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyData(systemObject, &deviceAddress, 0, nil, &deviceSize, &deviceID) == noErr else {
+            return false
+        }
+
+        var isRunning: UInt32 = 0
+        var runningSize = UInt32(MemoryLayout<UInt32>.size)
+        var runningAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(deviceID, &runningAddress, 0, nil, &runningSize, &isRunning) == noErr else {
+            return false
+        }
+        return isRunning != 0
+    }
+
+    private func postPlayPauseMediaKey() async {
+        await MainActor.run {
+            let keyCode = Int(NX_KEYTYPE_PLAY)
+            let events: [(modifierRaw: UInt, data1: Int)] = [
+                (0x0A00, (keyCode << 16) | (0x0A << 8)),
+                (0x0B00, (keyCode << 16) | (0x0B << 8))
+            ]
+
+            for spec in events {
+                guard let nsEvent = NSEvent.otherEvent(
+                    with: .systemDefined,
+                    location: .zero,
+                    modifierFlags: NSEvent.ModifierFlags(rawValue: spec.modifierRaw),
+                    timestamp: 0,
+                    windowNumber: 0,
+                    context: nil,
+                    subtype: 8,
+                    data1: spec.data1,
+                    data2: -1
+                ),
+                let cgEvent = nsEvent.cgEvent else {
+                    continue
+                }
+                cgEvent.flags = []
+                cgEvent.post(tap: .cghidEventTap)
             }
         }
     }
