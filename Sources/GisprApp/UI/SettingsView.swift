@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var isTestingConnection = false
     @State private var customModelDraft = ""
     @State private var meetingCustomModelDraft = ""
+    @State private var meetingSummaryCustomModelDraft = ""
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
 
@@ -47,6 +48,7 @@ struct SettingsView: View {
             }
             customModelDraft = controller.settings.customModelID
             meetingCustomModelDraft = controller.settings.meetingCustomModelID
+            meetingSummaryCustomModelDraft = controller.settings.meetingSummaryCustomModelID
             permissions.refresh()
             launchAtLogin.refresh()
             localModels.refreshDownloadedModels()
@@ -339,6 +341,23 @@ struct SettingsView: View {
                         Text(controller.settings.meetingSummaryModelPreset.subtitle)
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.textSecondary)
+
+                        if controller.settings.meetingSummaryModelPreset == .custom {
+                            TextField("Model ID (e.g. gemini-4-carbon)", text: $meetingSummaryCustomModelDraft)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .foregroundStyle(theme.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                )
+                                .onChange(of: meetingSummaryCustomModelDraft) { _, newValue in
+                                    controller.updateSettings { $0.meetingSummaryCustomModelID = newValue }
+                                }
+                        }
                     }
                 } else {
                     Text("Meetings transcribes offline using the selected Local WhisperKit model and skips automatic summaries. You can still click Regenerate with a Gemini API key.")

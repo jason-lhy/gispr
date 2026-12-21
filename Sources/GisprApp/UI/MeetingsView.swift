@@ -97,6 +97,14 @@ struct MeetingsView: View {
         .help("Meetings engine (independent from Dictation)")
     }
 
+    private var activeSummaryModelShortLabel: String {
+        let settings = container.controller.settings
+        if settings.meetingSummaryModelPreset == .custom {
+            return MeetingSummaryModelPreset.displayShortLabel(for: settings.resolvedMeetingSummaryModelID)
+        }
+        return settings.meetingSummaryModelPreset.shortLabel
+    }
+
     private var activeMicrophoneName: String {
         guard let uid = container.controller.settings.preferredMicrophoneUID,
               let device = container.audioDevices.devices.first(where: { $0.id == uid }) else {
@@ -467,6 +475,10 @@ struct MeetingsView: View {
                                 Text(meeting.microphoneName)
                                     .lineLimit(1)
                             }
+                            if !meeting.summaryModelID.isEmpty {
+                                Text(MeetingSummaryModelPreset.displayShortLabel(for: meeting.summaryModelID))
+                                    .lineLimit(1)
+                            }
                             Text(meeting.status.label)
                                 .foregroundStyle(statusColor(for: meeting.status))
                         }
@@ -569,6 +581,61 @@ struct MeetingsView: View {
 
                     if detailTab == .summary, !meeting.transcript.isEmpty {
                         HStack(spacing: 6) {
+                            Menu {
+                                ForEach(MeetingSummaryModelPreset.allCases.filter { $0 != .custom }) { preset in
+                                    Button {
+                                        container.controller.updateSettings { $0.meetingSummaryModelPreset = preset }
+                                        Task {
+                                            await meetingController.regenerateSummary(
+                                                meetingID: meeting.id,
+                                                template: meeting.summaryTemplate
+                                            )
+                                        }
+                                    } label: {
+                                        if container.controller.settings.meetingSummaryModelPreset == preset {
+                                            Label(preset.shortLabel, systemImage: "checkmark")
+                                        } else {
+                                            Text(preset.shortLabel)
+                                        }
+                                    }
+                                }
+
+                                let customID = container.controller.settings.meetingSummaryCustomModelID
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !customID.isEmpty {
+                                    Divider()
+                                    Button {
+                                        container.controller.updateSettings { $0.meetingSummaryModelPreset = .custom }
+                                        Task {
+                                            await meetingController.regenerateSummary(
+                                                meetingID: meeting.id,
+                                                template: meeting.summaryTemplate
+                                            )
+                                        }
+                                    } label: {
+                                        if container.controller.settings.meetingSummaryModelPreset == .custom {
+                                            Label(customID, systemImage: "checkmark")
+                                        } else {
+                                            Text(customID)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text("Model: \(activeSummaryModelShortLabel)")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(theme.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4.5)
+                                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .strokeBorder(theme.border, lineWidth: 1)
+                                    )
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .disabled(meetingController.isRecording || meetingController.isProcessing)
+
                             Menu {
                                 ForEach(MeetingSummaryTemplate.allCases) { template in
                                     Button(template.displayName) {
