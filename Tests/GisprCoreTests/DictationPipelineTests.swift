@@ -13,7 +13,6 @@ struct DictationPipelineTests {
             _ = try await pipeline.process(clip: clip, settings: settings, context: nil, apiKey: "   ")
             Issue.record("Expected missingAPIKey")
         } catch TranscriptionError.missingAPIKey {
-            // Expected
         } catch {
             Issue.record("Unexpected error: \(error)")
         }

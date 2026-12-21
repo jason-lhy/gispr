@@ -153,7 +153,6 @@ struct GeminiClient: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // Keep whatever error body was collected
             }
             throw Self.mapHTTPError(
                 statusCode: httpResponse.statusCode,

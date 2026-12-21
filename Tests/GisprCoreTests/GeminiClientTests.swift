@@ -17,7 +17,6 @@ struct GeminiClientTests {
             )
             Issue.record("Expected CancellationError")
         } catch is CancellationError {
-            // Expected
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
@@ -56,7 +55,6 @@ struct GeminiClientTests {
             try await nonHTTPClient.getModel(modelID: "gemini-3.5-flash", apiKey: "key")
             Issue.record("Expected invalidResponse")
         } catch TranscriptionError.invalidResponse {
-            // Expected
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
