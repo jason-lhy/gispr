@@ -428,6 +428,93 @@ struct DictationSessionControllerTests {
         #expect(soundPlayer.played.count == 4)
     }
 
+    @Test func commandModeRefinesSelectedTextAndTracksSelectionLength() async {
+        let clip = AudioClip(wavData: Data(repeating: 1, count: 100), durationSeconds: 1.0)
+        let context = ActiveAppContext(
+            bundleIdentifier: "com.linear",
+            appName: "Linear",
+            selectedText: "fix login bug",
+            isEditableFocus: true
+        )
+        let refiner = FakeTextRefiner(result: .success("Please fix the login bug."))
+        let injector = FakeInjector(outcome: .pasted)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "rewrite politely", modelID: "m", latencySeconds: 0.2))),
+            injector: injector,
+            apiKey: "key-123",
+            contextProvider: FakeContextProvider(context: context),
+            refiner: refiner
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        try? await Task.sleep(for: .milliseconds(15))
+        #expect(controller.activeSelectionLength == "fix login bug".count)
+
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(controller.activeSelectionLength == 0)
+        #expect(refiner.callCount == 1)
+        #expect(refiner.lastSelectedText == "fix login bug")
+        #expect(injector.injectedTexts == ["Please fix the login bug."])
+    }
+
+    @Test func localPolishRefinesLocalTranscriptAndFallsBackOnError() async {
+        let clip = AudioClip(wavData: Data(repeating: 1, count: 100), durationSeconds: 1.0)
+        let refiner = FakeTextRefiner(result: .success("明天四点开会"))
+        let injector = FakeInjector(outcome: .pasted)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "嗯明天三点不对改四点开会", modelID: "small", latencySeconds: 0.2, backend: .local))),
+            injector: injector,
+            apiKey: "key-123",
+            engineMode: .localOnly,
+            refiner: refiner
+        )
+        var updated = controller.settings
+        updated.polishLocalWithGemini = true
+        controller.updateSettings(updated)
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(refiner.callCount == 1)
+        #expect(injector.injectedTexts == ["明天四点开会"])
+
+        refiner.result = .failure(TranscriptionError.networkError("Offline"))
+        controller.handleHotkeyEvent(.hotkeyDown(at: 3.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 4.0))
+        await controller.waitForPendingWork()
+
+        #expect(injector.injectedTexts.last == "嗯明天三点不对改四点开会")
+    }
+
+    @Test func nonEditableFocusDisablesAutoPasteAndRepasteInjectsLastEntry() async {
+        let clip = AudioClip(wavData: Data(repeating: 1, count: 100), durationSeconds: 1.0)
+        let context = ActiveAppContext(bundleIdentifier: "com.apple.finder", appName: "Finder", selectedText: nil, isEditableFocus: false)
+        let injector = FakeInjector(outcome: .pasted)
+        let controller = makeController(
+            recorder: FakeRecorder(clipToReturn: clip),
+            provider: FakeProvider(result: .success(TranscriptionResult(text: "Keep me", modelID: "m", latencySeconds: 0.2))),
+            injector: injector,
+            apiKey: "key-123",
+            contextProvider: FakeContextProvider(context: context)
+        )
+
+        controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
+        controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
+        await controller.waitForPendingWork()
+
+        #expect(injector.allowAutoPasteFlags == [false])
+
+        controller.repasteLastDictation()
+        await controller.waitForPendingWork()
+        #expect(injector.injectedTexts == ["Keep me", "Keep me"])
+        #expect(injector.allowAutoPasteFlags == [false, true])
+    }
+
     private func makeController(
         recorder: AudioRecorderProtocol,
         provider: TranscriptionProvider,
@@ -436,6 +523,8 @@ struct DictationSessionControllerTests {
         engineMode: TranscriptionEngineMode = .geminiOnly,
         mediaController: MediaPlaybackControllerProtocol? = nil,
         soundPlayer: SoundCuePlayerProtocol? = nil,
+        contextProvider: ActiveAppContextProvider? = nil,
+        refiner: TextRefinementProvider? = nil,
         pauseMediaDuringDictation: Bool = true
     ) -> DictationSessionController {
         let settingsStore = InMemorySettingsStore()
@@ -450,6 +539,8 @@ struct DictationSessionControllerTests {
             historyStore: InMemoryHistoryStore(),
             mediaController: mediaController,
             soundPlayer: soundPlayer,
+            contextProvider: contextProvider,
+            refiner: refiner,
             resetCompletedDelay: .seconds(60),
             resetFailedDelay: .seconds(60)
         )
@@ -501,15 +592,44 @@ private final class FakeInjector: TextInjectorProtocol, @unchecked Sendable {
     let outcome: InjectionOutcome
     var injectedTexts: [String] = []
     var restoreFlags: [Bool] = []
+    var allowAutoPasteFlags: [Bool] = []
 
     init(outcome: InjectionOutcome) {
         self.outcome = outcome
     }
 
-    func inject(text: String, restoreClipboard: Bool) async -> InjectionOutcome {
+    func inject(text: String, restoreClipboard: Bool, allowAutoPaste: Bool) async -> InjectionOutcome {
         injectedTexts.append(text)
         restoreFlags.append(restoreClipboard)
+        allowAutoPasteFlags.append(allowAutoPaste)
         return outcome
+    }
+}
+
+private struct FakeContextProvider: ActiveAppContextProvider {
+    let context: ActiveAppContext
+    func captureCurrentContext() async -> ActiveAppContext { context }
+}
+
+private final class FakeTextRefiner: TextRefinementProvider, @unchecked Sendable {
+    var result: Result<String, Error>
+    var callCount = 0
+    var lastSelectedText: String?
+
+    init(result: Result<String, Error>) {
+        self.result = result
+    }
+
+    func refine(
+        transcript: String,
+        selectedText: String?,
+        appStyle: AppContextStyle,
+        vocabulary: [String],
+        apiKey: String
+    ) async throws -> String {
+        callCount += 1
+        lastSelectedText = selectedText
+        return try result.get()
     }
 }
 

@@ -21,6 +21,9 @@ struct StoresTests {
             stripTrailingPeriodForShortText: true,
             playSoundCues: false,
             preferredMicrophoneUID: "BuiltInMicrophoneDevice",
+            adaptStyleToFrontmostApp: false,
+            polishLocalWithGemini: true,
+            enableSelectionCommandMode: false,
             restoreClipboardAfterPaste: false,
             pauseMediaDuringDictation: false,
             maxHistoryEntries: 25
@@ -80,6 +83,9 @@ struct StoresTests {
         #expect(loadedSettings.stripTrailingPeriodForShortText == false)
         #expect(loadedSettings.playSoundCues == true)
         #expect(loadedSettings.preferredMicrophoneUID == nil)
+        #expect(loadedSettings.adaptStyleToFrontmostApp == true)
+        #expect(loadedSettings.polishLocalWithGemini == false)
+        #expect(loadedSettings.enableSelectionCommandMode == true)
 
         let legacyHistory = """
         [

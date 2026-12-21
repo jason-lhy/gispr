@@ -50,7 +50,8 @@ public enum TextPostProcessor {
         _ raw: String,
         snippets: [TextSnippet] = [],
         autoSpaceCJKAndLatin: Bool = false,
-        stripTrailingPeriodForShortText: Bool = false
+        stripTrailingPeriodForShortText: Bool = false,
+        appStyle: AppContextStyle = .neutral
     ) -> String {
         var result = clean(raw)
         guard !result.isEmpty else { return "" }
@@ -85,8 +86,14 @@ public enum TextPostProcessor {
             result = addCJKAndLatinSpacing(result)
         }
 
-        if stripTrailingPeriodForShortText {
+        let shouldStripTrailingPeriod = stripTrailingPeriodForShortText || appStyle == .chat
+        if shouldStripTrailingPeriod {
             result = removeTrailingPeriodIfShortSingleSentence(result)
+        } else if appStyle == .code,
+                  !result.contains("\n"),
+                  result.count <= 80,
+                  result.hasSuffix("。") {
+            result = String(result.dropLast())
         }
 
         return result.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -31,6 +31,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var stripTrailingPeriodForShortText: Bool
     public var playSoundCues: Bool
     public var preferredMicrophoneUID: String?
+    public var adaptStyleToFrontmostApp: Bool
+    public var polishLocalWithGemini: Bool
+    public var enableSelectionCommandMode: Bool
     public var restoreClipboardAfterPaste: Bool
     public var pauseMediaDuringDictation: Bool
     public var maxHistoryEntries: Int
@@ -47,6 +50,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         stripTrailingPeriodForShortText: Bool = false,
         playSoundCues: Bool = true,
         preferredMicrophoneUID: String? = nil,
+        adaptStyleToFrontmostApp: Bool = true,
+        polishLocalWithGemini: Bool = false,
+        enableSelectionCommandMode: Bool = true,
         restoreClipboardAfterPaste: Bool = true,
         pauseMediaDuringDictation: Bool = true,
         maxHistoryEntries: Int = 50
@@ -62,6 +68,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.stripTrailingPeriodForShortText = stripTrailingPeriodForShortText
         self.playSoundCues = playSoundCues
         self.preferredMicrophoneUID = preferredMicrophoneUID
+        self.adaptStyleToFrontmostApp = adaptStyleToFrontmostApp
+        self.polishLocalWithGemini = polishLocalWithGemini
+        self.enableSelectionCommandMode = enableSelectionCommandMode
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
         self.pauseMediaDuringDictation = pauseMediaDuringDictation
         self.maxHistoryEntries = maxHistoryEntries
@@ -80,6 +89,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case stripTrailingPeriodForShortText
         case playSoundCues
         case preferredMicrophoneUID
+        case adaptStyleToFrontmostApp
+        case polishLocalWithGemini
+        case enableSelectionCommandMode
         case restoreClipboardAfterPaste
         case pauseMediaDuringDictation
         case maxHistoryEntries
@@ -107,6 +119,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.stripTrailingPeriodForShortText = try container.decodeIfPresent(Bool.self, forKey: .stripTrailingPeriodForShortText) ?? false
         self.playSoundCues = try container.decodeIfPresent(Bool.self, forKey: .playSoundCues) ?? true
         self.preferredMicrophoneUID = try container.decodeIfPresent(String.self, forKey: .preferredMicrophoneUID)
+        self.adaptStyleToFrontmostApp = try container.decodeIfPresent(Bool.self, forKey: .adaptStyleToFrontmostApp) ?? true
+        self.polishLocalWithGemini = try container.decodeIfPresent(Bool.self, forKey: .polishLocalWithGemini) ?? false
+        self.enableSelectionCommandMode = try container.decodeIfPresent(Bool.self, forKey: .enableSelectionCommandMode) ?? true
         self.restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
         self.pauseMediaDuringDictation = try container.decodeIfPresent(Bool.self, forKey: .pauseMediaDuringDictation) ?? true
         self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
@@ -125,6 +140,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(stripTrailingPeriodForShortText, forKey: .stripTrailingPeriodForShortText)
         try container.encode(playSoundCues, forKey: .playSoundCues)
         try container.encodeIfPresent(preferredMicrophoneUID, forKey: .preferredMicrophoneUID)
+        try container.encode(adaptStyleToFrontmostApp, forKey: .adaptStyleToFrontmostApp)
+        try container.encode(polishLocalWithGemini, forKey: .polishLocalWithGemini)
+        try container.encode(enableSelectionCommandMode, forKey: .enableSelectionCommandMode)
         try container.encode(restoreClipboardAfterPaste, forKey: .restoreClipboardAfterPaste)
         try container.encode(pauseMediaDuringDictation, forKey: .pauseMediaDuringDictation)
         try container.encode(maxHistoryEntries, forKey: .maxHistoryEntries)

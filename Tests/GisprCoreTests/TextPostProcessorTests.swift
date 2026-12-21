@@ -62,4 +62,10 @@ struct TextPostProcessorTests {
         let longText = "这是一段明显超过四十个字符用来测试不会自动去掉句末句号的长句子内容需要完整保留标点。"
         #expect(TextPostProcessor.format(longText, stripTrailingPeriodForShortText: true) == longText)
     }
+
+    @Test func adaptsTrailingPunctuationToAppStyle() {
+        #expect(TextPostProcessor.format("我马上到。", appStyle: .chat) == "我马上到")
+        #expect(TextPostProcessor.format("git status。", appStyle: .code) == "git status")
+        #expect(TextPostProcessor.format("我马上到。", appStyle: .document) == "我马上到。")
+    }
 }

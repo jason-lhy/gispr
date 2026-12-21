@@ -13,7 +13,13 @@ public protocol AudioRecorderProtocol: Sendable {
 }
 
 public protocol TextInjectorProtocol: Sendable {
-    func inject(text: String, restoreClipboard: Bool) async -> InjectionOutcome
+    func inject(text: String, restoreClipboard: Bool, allowAutoPaste: Bool) async -> InjectionOutcome
+}
+
+public extension TextInjectorProtocol {
+    func inject(text: String, restoreClipboard: Bool) async -> InjectionOutcome {
+        await inject(text: text, restoreClipboard: restoreClipboard, allowAutoPaste: true)
+    }
 }
 
 public protocol APIKeyReader: Sendable {
@@ -43,6 +49,7 @@ public final class DictationSessionController {
     public private(set) var settings: AppSettings
     public private(set) var history: [HistoryEntry]
     public private(set) var lastFailedDictation: FailedDictation?
+    public private(set) var activeSelectionLength: Int = 0
 
     private let recorder: AudioRecorderProtocol
     private let provider: TranscriptionProvider
@@ -52,6 +59,8 @@ public final class DictationSessionController {
     private let historyStore: HistoryStorage
     private let mediaController: MediaPlaybackControllerProtocol?
     private let soundPlayer: SoundCuePlayerProtocol?
+    private let contextProvider: ActiveAppContextProvider?
+    private let refiner: TextRefinementProvider?
     private let resetCompletedDelay: Duration
     private let resetFailedDelay: Duration
     private let minimumAudioDuration: TimeInterval
@@ -60,6 +69,7 @@ public final class DictationSessionController {
     private var hotkeyMachine = HotkeyStateMachine()
     private var resetTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
+    private var contextTask: Task<ActiveAppContext?, Never>?
     private var isMediaPausedByUs = false
     private var mediaWorkTask: Task<Void, Never>?
 
@@ -72,6 +82,8 @@ public final class DictationSessionController {
         historyStore: HistoryStorage,
         mediaController: MediaPlaybackControllerProtocol? = nil,
         soundPlayer: SoundCuePlayerProtocol? = nil,
+        contextProvider: ActiveAppContextProvider? = nil,
+        refiner: TextRefinementProvider? = nil,
         resetCompletedDelay: Duration = .milliseconds(1600),
         resetFailedDelay: Duration = .milliseconds(5000),
         minimumAudioDuration: TimeInterval = 0.2,
@@ -85,6 +97,8 @@ public final class DictationSessionController {
         self.historyStore = historyStore
         self.mediaController = mediaController
         self.soundPlayer = soundPlayer
+        self.contextProvider = contextProvider
+        self.refiner = refiner
         self.resetCompletedDelay = resetCompletedDelay
         self.resetFailedDelay = resetFailedDelay
         self.minimumAudioDuration = minimumAudioDuration
@@ -137,6 +151,9 @@ public final class DictationSessionController {
         resetTask = nil
         transcriptionTask?.cancel()
         transcriptionTask = nil
+        contextTask?.cancel()
+        contextTask = nil
+        activeSelectionLength = 0
         recorder.cancelRecording()
         audioLevel = 0
         hotkeyMachine.reset()
@@ -189,6 +206,43 @@ public final class DictationSessionController {
         lastFailedDictation = nil
     }
 
+    public func repasteLastDictation() {
+        guard let latest = history.first else { return }
+        switch state {
+        case .recording, .transcribing, .injecting:
+            return
+        case .idle, .completed, .failed:
+            break
+        }
+        resetTask?.cancel()
+        resetTask = nil
+        state = .injecting(text: latest.text)
+
+        let restoreClipboard = settings.restoreClipboardAfterPaste
+        transcriptionTask = Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.injector.inject(
+                text: latest.text,
+                restoreClipboard: restoreClipboard,
+                allowAutoPaste: true
+            )
+            guard !Task.isCancelled else { return }
+            let copiedOnly: Bool
+            switch outcome {
+            case .pasted: copiedOnly = false
+            case .copiedToClipboardOnly: copiedOnly = true
+            }
+            self.state = .completed(
+                text: latest.text,
+                copiedOnly: copiedOnly,
+                latencySeconds: 0,
+                backend: latest.backend,
+                usedFallback: false
+            )
+            self.scheduleReset(after: self.resetCompletedDelay)
+        }
+    }
+
     public func testConnection() async throws {
         guard let apiKey = apiKeyReader.readAPIKey(), !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranscriptionError.missingAPIKey
@@ -229,9 +283,11 @@ public final class DictationSessionController {
                 }
             }
             audioLevel = 0
+            activeSelectionLength = 0
             state = .recording(mode: mode, startedAt: Date())
             playCueIfEnabled(.recordingStarted)
             beginMediaPauseIfNeeded()
+            beginContextCaptureIfNeeded()
         } catch {
             hotkeyMachine.reset()
             showFailure("Microphone error: \(error.localizedDescription)")
@@ -251,26 +307,31 @@ public final class DictationSessionController {
             return
         }
 
+        let capturedContextTask = contextTask
+        contextTask = nil
+        activeSelectionLength = 0
         audioLevel = 0
         playCueIfEnabled(.recordingStopped)
 
         guard clip.durationSeconds >= minimumAudioDuration, clip.wavData.count > 44 else {
+            capturedContextTask?.cancel()
             state = .idle
             resumeMediaIfNeeded()
             return
         }
 
         if let rms = WAVEncoder.rmsLevel(ofWAVData: clip.wavData), rms < minimumAudioRMS {
+            capturedContextTask?.cancel()
             state = .idle
             resumeMediaIfNeeded()
             return
         }
 
-        transcribeClip(clip)
+        transcribeClip(clip, contextTask: capturedContextTask)
         resumeMediaIfNeeded()
     }
 
-    private func transcribeClip(_ clip: AudioClip) {
+    private func transcribeClip(_ clip: AudioClip, contextTask: Task<ActiveAppContext?, Never>? = nil) {
         let currentSettings = settings
         let apiKey = (apiKeyReader.readAPIKey() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if currentSettings.engineMode == .geminiOnly && apiKey.isEmpty {
@@ -297,21 +358,50 @@ public final class DictationSessionController {
                 let result = try await self.provider.transcribe(request, apiKey: apiKey)
                 guard !Task.isCancelled else { return }
 
+                let context = await contextTask?.value
+                guard !Task.isCancelled else { return }
+
+                let effectiveStyle = currentSettings.adaptStyleToFrontmostApp ? (context?.style ?? .neutral) : .neutral
+                let selectedText = currentSettings.enableSelectionCommandMode
+                    ? Self.sanitizedSelection(context?.selectedText)
+                    : nil
+
+                var candidateText = result.text
+                if let refiner = self.refiner, !apiKey.isEmpty {
+                    let shouldRefine = selectedText != nil
+                        || (result.backend == .local && currentSettings.polishLocalWithGemini)
+                    if shouldRefine,
+                       let refined = try? await refiner.refine(
+                           transcript: result.text,
+                           selectedText: selectedText,
+                           appStyle: effectiveStyle,
+                           vocabulary: currentSettings.normalizedVocabulary,
+                           apiKey: apiKey
+                       ),
+                       !refined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        candidateText = refined
+                    }
+                }
+                guard !Task.isCancelled else { return }
+
                 let formattedText = TextPostProcessor.format(
-                    result.text,
+                    candidateText,
                     snippets: currentSettings.snippets,
                     autoSpaceCJKAndLatin: currentSettings.autoSpaceCJKAndLatin,
-                    stripTrailingPeriodForShortText: currentSettings.stripTrailingPeriodForShortText
+                    stripTrailingPeriodForShortText: currentSettings.stripTrailingPeriodForShortText,
+                    appStyle: effectiveStyle
                 )
                 guard !formattedText.isEmpty else {
                     throw TranscriptionError.emptyTranscript
                 }
 
+                let allowAutoPaste = context?.isEditableFocus ?? true
                 self.lastFailedDictation = nil
                 self.state = .injecting(text: formattedText)
                 let outcome = await self.injector.inject(
                     text: formattedText,
-                    restoreClipboard: currentSettings.restoreClipboardAfterPaste
+                    restoreClipboard: currentSettings.restoreClipboardAfterPaste,
+                    allowAutoPaste: allowAutoPaste
                 )
                 guard !Task.isCancelled else { return }
 
@@ -363,6 +453,37 @@ public final class DictationSessionController {
     private func playCueIfEnabled(_ cue: SoundCue) {
         guard settings.playSoundCues else { return }
         soundPlayer?.play(cue)
+    }
+
+    private func beginContextCaptureIfNeeded() {
+        contextTask?.cancel()
+        guard let contextProvider else {
+            contextTask = nil
+            return
+        }
+        let commandModeEnabled = settings.enableSelectionCommandMode
+        contextTask = Task { [weak self] in
+            let context = await contextProvider.captureCurrentContext()
+            guard !Task.isCancelled else { return nil }
+            await MainActor.run { [weak self] in
+                guard let self, case .recording = self.state else { return }
+                if commandModeEnabled, let selected = Self.sanitizedSelection(context.selectedText) {
+                    self.activeSelectionLength = selected.count
+                } else {
+                    self.activeSelectionLength = 0
+                }
+            }
+            return context
+        }
+    }
+
+    private static func sanitizedSelection(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              trimmed.count >= 2,
+              trimmed.count <= 8_000 else {
+            return nil
+        }
+        return trimmed
     }
 
     private func beginMediaPauseIfNeeded() {
