@@ -171,6 +171,7 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
     private var streamOutput: StreamAudioOutput?
     private var mixTimer: DispatchSourceTimer?
     private var wavWriter: ChunkedWAVWriter?
+    private var captureSeparateTracks = false
 
     func startCapture(
         outputDirectory: URL,
@@ -180,10 +181,12 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
     ) async throws {
         await stopEverything(finalizeWriter: false)
 
+        captureSeparateTracks = captureSystemAudio
         let writer = try ChunkedWAVWriter(
             directory: outputDirectory,
             sampleRate: Int(Self.sampleRate),
-            maxChunkDurationSeconds: Self.chunkDurationSeconds
+            maxChunkDurationSeconds: Self.chunkDurationSeconds,
+            recordSeparateTracks: captureSystemAudio
         )
         writerQueue.sync {
             self.wavWriter = writer
@@ -329,7 +332,29 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
         self.mixTimer = timer
     }
 
-    private func drainAndWrite(onLevels: (@Sendable (Float, Float) -> Void)?) {
+    private func drainAndWrite(onLevels: (@Sendable (Float, Float) -> Void)?, flushAll: Bool = false) {
+        if captureSeparateTracks {
+            let (micLevel, sysLevel, aligned) = buffersLock.withLock { state -> (Float, Float, ([Int16], [Int16], [Int16])) in
+                let mLevel = PCMMixer.rmsLevel(of: state.mic)
+                let sLevel = PCMMixer.rmsLevel(of: state.system)
+                let aligned = DualTrackAligner.drainAligned(
+                    mic: &state.mic,
+                    system: &state.system,
+                    flushAll: flushAll
+                )
+                return (mLevel, sLevel, (aligned.mic, aligned.system, aligned.mixed))
+            }
+
+            guard !aligned.2.isEmpty || !aligned.0.isEmpty || !aligned.1.isEmpty else {
+                onLevels?(0, 0)
+                return
+            }
+
+            onLevels?(micLevel, sysLevel)
+            try? wavWriter?.appendDualTrack(mic: aligned.0, system: aligned.1, mixed: aligned.2)
+            return
+        }
+
         let (mic, system) = buffersLock.withLock { state -> ([Float], [Float]) in
             let m = state.mic
             let s = state.system
@@ -353,7 +378,7 @@ final class MeetingAudioCapture: MeetingAudioCaptureProtocol, @unchecked Sendabl
 
     private func flushPendingBuffers() {
         writerQueue.sync {
-            drainAndWrite(onLevels: nil)
+            drainAndWrite(onLevels: nil, flushAll: true)
         }
     }
 

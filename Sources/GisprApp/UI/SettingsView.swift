@@ -10,6 +10,7 @@ struct SettingsView: View {
     private var permissions: PermissionsManager { container.permissions }
     private var launchAtLogin: LaunchAtLoginManager { container.launchAtLogin }
     private var localModels: LocalModelManager { container.localModels }
+    private var localDiarizer: LocalDiarizerManager { container.localDiarizer }
     private var audioDevices: AudioInputDeviceManager { container.audioDevices }
     private var calendarController: CalendarSyncController { container.calendarController }
     private var keychain: KeychainStore { container.keychain }
@@ -56,6 +57,7 @@ struct SettingsView: View {
             permissions.refresh()
             launchAtLogin.refresh()
             localModels.refreshDownloadedModels()
+            localDiarizer.refreshDownloadedState()
             audioDevices.refresh()
             if permissions.calendarAuthorized && controller.settings.calendarSyncEnabled {
                 Task { await calendarController.refresh() }
@@ -327,6 +329,15 @@ struct SettingsView: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.textSecondary)
 
+                        if controller.settings.meetingModelPreset == .transcribeSmart {
+                            Text(s.t(
+                                "Dual-track speaker separation (Me vs Others) uses gemini-3.8-flash for timestamped speaker alignment.",
+                                "双轨说话人分离（我 vs 其他人）会自动使用 gemini-3.8-flash 进行带时间戳的说话人对齐。"
+                            ))
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.textTertiary)
+                        }
+
                         if controller.settings.meetingModelPreset == .custom {
                             TextField(s.t("Model ID (e.g. gemini-3.5-flash)", "模型 ID（如 gemini-3.5-flash）"), text: $meetingCustomModelDraft)
                                 .textFieldStyle(.plain)
@@ -559,6 +570,130 @@ struct SettingsView: View {
                     .foregroundStyle(theme.textSecondary)
 
                 localModelStatusRow
+
+                sectionDivider
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(s.t("Local speaker diarization (SpeakerKit)", "本地说话人分离 (SpeakerKit)"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.textPrimary)
+
+                    Text(s.t(
+                        "Splits multiple remote participants (Speaker 1, Speaker 2) offline in Local mode (~10 MB Core ML model).",
+                        "在离线本地模式下将多位远端参会者区分为 Speaker 1、Speaker 2 等（约 10 MB Core ML 模型）。"
+                    ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textSecondary)
+
+                    localDiarizerStatusRow
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localDiarizerStatusRow: some View {
+        let downloaded = localDiarizer.isDownloaded
+        let loaded = localDiarizer.isLoaded
+
+        switch localDiarizer.status {
+        case .downloading(let progress):
+            VStack(alignment: .leading, spacing: 5) {
+                ProgressView(value: progress)
+                HStack {
+                    Text(String(format: s.t("Downloading %.0f%%...", "正在下载 %.0f%%..."), progress * 100))
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textSecondary)
+                    Spacer()
+                    Button(s.t("Cancel", "取消")) {
+                        localDiarizer.cancelActiveOperation()
+                    }
+                    .controlSize(.small)
+                }
+            }
+        case .loading(let startedAt):
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(s.t("Loading diarizer (\(elapsed)s)...", "正在加载说话人分离模型 (\(elapsed)s)..."))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textPrimary)
+                    Spacer()
+                    Button(s.t("Cancel", "取消")) {
+                        localDiarizer.cancelActiveOperation()
+                    }
+                    .controlSize(.small)
+                }
+            }
+        default:
+            if case .failed(let message) = localDiarizer.status {
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.dangerText)
+            }
+
+            HStack(spacing: 8) {
+                if !downloaded {
+                    Button(s.t("Download & Load", "下载并加载")) {
+                        Task { await localDiarizer.downloadAndLoad() }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.pillText)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
+                    .buttonStyle(.plain)
+                    .disabled(localDiarizer.isBusy)
+                } else if !loaded {
+                    Button(s.t("Load into RAM", "加载到内存")) {
+                        Task { await localDiarizer.loadSelected() }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.pillText)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
+                    .buttonStyle(.plain)
+                    .disabled(localDiarizer.isBusy)
+                } else {
+                    Button(s.t("Unload RAM", "释放内存")) {
+                        Task { await localDiarizer.unloadModels() }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+                    .buttonStyle(.plain)
+                    .disabled(localDiarizer.isBusy)
+                }
+
+                if downloaded {
+                    Button(s.t("Delete", "删除")) {
+                        Task { await localDiarizer.deleteModels() }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.dangerText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(theme.dangerBg, in: RoundedRectangle(cornerRadius: 6))
+                    .buttonStyle(.plain)
+                    .disabled(localDiarizer.isBusy)
+                }
+
+                Spacer()
+
+                Text(localModelBadgeText(downloaded: downloaded, loaded: loaded))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(loaded ? theme.localBadgeText : theme.textTertiary)
             }
         }
     }

@@ -325,30 +325,56 @@ private struct CodeBlockCard: View {
 
 struct MeetingTranscriptView: View {
     let transcript: String
+    var segments: [MeetingTranscriptSegment] = []
+    var speakerNames: [String: String] = [:]
+    var attendees: [CalendarAttendee] = []
     let theme: GisprTheme
+    var language: AppLanguage = .english
+    var onRenameSpeaker: ((String, String) -> Void)? = nil
+
+    @State private var selectedSpeakerFilter: String?
+    @State private var renamingTurnID: Int?
+    @State private var renameDraft: String = ""
 
     private struct Turn: Identifiable {
         let id: Int
-        let speaker: String?
+        let speakerKey: String?
+        let source: MeetingSpeakerSource?
         let timestamp: String?
         let body: String
     }
 
     var body: some View {
-        let turns = parseTurns(transcript)
+        let s = AppStrings(language: language)
+        let allTurns = buildTurns()
+        let speakerOrder = orderedSpeakers(from: allTurns)
+        let visibleTurns = selectedSpeakerFilter.map { filter in
+            allTurns.filter { $0.speakerKey == filter }
+        } ?? allTurns
+
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(turns) { turn in
+            if speakerOrder.count >= 2 {
+                speakerFilterBar(speakerOrder: speakerOrder, strings: s)
+            }
+
+            ForEach(visibleTurns) { turn in
                 VStack(alignment: .leading, spacing: 5) {
-                    if turn.speaker != nil || turn.timestamp != nil {
+                    if turn.speakerKey != nil || turn.timestamp != nil {
                         HStack(spacing: 8) {
-                            if let speaker = turn.speaker {
-                                let colors = badgeColors(for: speaker)
-                                Text(speaker)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(colors.text)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(colors.bg, in: Capsule())
+                            if let speakerKey = turn.speakerKey {
+                                let label = displayLabel(for: speakerKey, strings: s)
+                                let colors = badgeColors(
+                                    for: speakerKey,
+                                    source: turn.source,
+                                    speakerOrder: speakerOrder
+                                )
+                                speakerBadge(
+                                    turnID: turn.id,
+                                    speakerKey: speakerKey,
+                                    displayLabel: label,
+                                    colors: colors,
+                                    strings: s
+                                )
                             }
                             if let timestamp = turn.timestamp {
                                 Text("[\(timestamp)]")
@@ -368,7 +394,7 @@ struct MeetingTranscriptView: View {
                 }
                 .padding(.bottom, 10)
 
-                if turn.id != turns.last?.id {
+                if turn.id != visibleTurns.last?.id {
                     Rectangle()
                         .fill(theme.borderSubtle)
                         .frame(height: 1)
@@ -378,20 +404,279 @@ struct MeetingTranscriptView: View {
         .frame(maxWidth: 660, alignment: .leading)
     }
 
-    private func badgeColors(for speaker: String) -> (text: Color, bg: Color) {
-        if speaker.contains("2") {
+    private func speakerFilterBar(speakerOrder: [String], strings s: AppStrings) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Button {
+                    selectedSpeakerFilter = nil
+                } label: {
+                    Text(s.t("All", "全部"))
+                        .font(.system(size: 11, weight: selectedSpeakerFilter == nil ? .semibold : .medium))
+                        .foregroundStyle(selectedSpeakerFilter == nil ? theme.pillText : theme.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule()
+                                .fill(selectedSpeakerFilter == nil ? theme.pillBackground : theme.surfaceSubtle)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(selectedSpeakerFilter == nil ? .clear : theme.border, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                ForEach(speakerOrder, id: \.self) { key in
+                    let isSelected = selectedSpeakerFilter == key
+                    let colors = badgeColors(for: key, source: key == "Me" ? .me : .remote, speakerOrder: speakerOrder)
+                    Button {
+                        selectedSpeakerFilter = isSelected ? nil : key
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(colors.text)
+                                .frame(width: 6, height: 6)
+                            Text(displayLabel(for: key, strings: s))
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? colors.text : theme.textSecondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? colors.bg : theme.surfaceSubtle)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(isSelected ? colors.text.opacity(0.45) : theme.border, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private func speakerBadge(
+        turnID: Int,
+        speakerKey: String,
+        displayLabel: String,
+        colors: (text: Color, bg: Color),
+        strings s: AppStrings
+    ) -> some View {
+        let isPopoverOpen = Binding<Bool>(
+            get: { renamingTurnID == turnID },
+            set: { open in
+                if open {
+                    renameDraft = speakerNames[speakerKey] ?? ""
+                    renamingTurnID = turnID
+                } else if renamingTurnID == turnID {
+                    renamingTurnID = nil
+                }
+            }
+        )
+
+        if onRenameSpeaker != nil {
+            Button {
+                renameDraft = speakerNames[speakerKey] ?? ""
+                renamingTurnID = turnID
+            } label: {
+                HStack(spacing: 4) {
+                    Text(displayLabel)
+                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "pencil")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .opacity(0.65)
+                }
+                .foregroundStyle(colors.text)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(colors.bg, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(s.t("Click to rename speaker", "点击重命名说话人"))
+            .popover(isPresented: isPopoverOpen, arrowEdge: .bottom) {
+                renamePopoverContent(speakerKey: speakerKey, strings: s)
+            }
+        } else {
+            Text(displayLabel)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(colors.text)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(colors.bg, in: Capsule())
+        }
+    }
+
+    private func renamePopoverContent(speakerKey: String, strings s: AppStrings) -> some View {
+        let suggestedAttendees = orderedAttendeeSuggestions(for: speakerKey)
+        let hasCustomOverride = (speakerNames[speakerKey]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(s.t("Rename \"\(speakerKey)\"", "重命名「\(speakerKey)」"))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.textPrimary)
+
+            if !suggestedAttendees.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(s.t("Calendar attendees", "日历参会者"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.textTertiary)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(suggestedAttendees, id: \.self) { name in
+                                Button(name) {
+                                    onRenameSpeaker?(speakerKey, name)
+                                    renamingTurnID = nil
+                                }
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(theme.textPrimary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(theme.surfaceSubtle, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                )
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField(s.t("Custom name", "输入自定义名称"), text: $renameDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+                    .onSubmit {
+                        onRenameSpeaker?(speakerKey, renameDraft)
+                        renamingTurnID = nil
+                    }
+
+                Button(s.t("Save", "保存")) {
+                    onRenameSpeaker?(speakerKey, renameDraft)
+                    renamingTurnID = nil
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(theme.pillText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
+                .buttonStyle(.plain)
+            }
+
+            if hasCustomOverride {
+                Button(s.t("Reset to \(speakerKey)", "恢复为 \(speakerKey)")) {
+                    onRenameSpeaker?(speakerKey, "")
+                    renamingTurnID = nil
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(theme.textSecondary)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .frame(width: 260)
+    }
+
+    private func orderedAttendeeSuggestions(for speakerKey: String) -> [String] {
+        var seen = Set<String>()
+        let prioritized: [CalendarAttendee]
+        if speakerKey == "Me" {
+            prioritized = attendees.filter(\.isSelf) + attendees.filter { !$0.isSelf }
+        } else {
+            prioritized = attendees.filter { !$0.isSelf } + attendees.filter(\.isSelf)
+        }
+        return prioritized.compactMap { attendee in
+            let name = attendee.preferredName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, seen.insert(name).inserted else { return nil }
+            return name
+        }
+    }
+
+    private func displayLabel(for speakerKey: String, strings s: AppStrings) -> String {
+        if let mapped = speakerNames[speakerKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !mapped.isEmpty {
+            return mapped
+        }
+        if speakerKey == "Me" {
+            return s.t("Me", "我")
+        }
+        if speakerKey == "Others" {
+            return s.t("Others", "其他参会者")
+        }
+        return speakerKey
+    }
+
+    private func orderedSpeakers(from turns: [Turn]) -> [String] {
+        var seen = Set<String>()
+        var hasMe = false
+        var remote: [String] = []
+        for turn in turns {
+            guard let key = turn.speakerKey, !key.isEmpty else { continue }
+            if key == "Me" || turn.source == .me {
+                hasMe = true
+                continue
+            }
+            if seen.insert(key).inserted {
+                remote.append(key)
+            }
+        }
+        return (hasMe ? ["Me"] : []) + remote
+    }
+
+    private func badgeColors(
+        for speakerKey: String,
+        source: MeetingSpeakerSource?,
+        speakerOrder: [String]
+    ) -> (text: Color, bg: Color) {
+        if source == .me || speakerKey == "Me" {
             return (theme.localBadgeText, theme.localBadgeBg)
         }
-        if speaker.contains("3") || speaker.contains("4") {
+        let remoteOrder = speakerOrder.filter { $0 != "Me" }
+        let slot = remoteOrder.firstIndex(of: speakerKey) ?? 0
+        switch slot % 3 {
+        case 0:
+            return (theme.geminiBadgeText, theme.geminiBadgeBg)
+        case 1:
             return (theme.warningText, theme.warningBg)
+        default:
+            return (theme.dangerText, theme.dangerBg)
         }
-        return (theme.geminiBadgeText, theme.geminiBadgeBg)
+    }
+
+    private func buildTurns() -> [Turn] {
+        if !segments.isEmpty {
+            return segments.enumerated().map { idx, segment in
+                Turn(
+                    id: idx,
+                    speakerKey: segment.speakerKey,
+                    source: segment.source,
+                    timestamp: MeetingRecord.formatDuration(segment.startSeconds),
+                    body: segment.text
+                )
+            }
+        }
+        return parseTurns(transcript)
     }
 
     private func parseTurns(_ raw: String) -> [Turn] {
         var turns: [Turn] = []
         var activeTimestamp: String?
         var nextID = 0
+        let knownNames = Set(speakerNames.keys.map { $0.lowercased() } + speakerNames.values.map { $0.lowercased() })
 
         for block in raw.components(separatedBy: "\n\n") {
             let trimmed = block.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -410,18 +695,36 @@ struct MeetingTranscriptView: View {
 
             guard !content.isEmpty else { continue }
 
-            if let colonRange = content.range(of: ":"),
-               content.distance(from: content.startIndex, to: colonRange.lowerBound) <= 24 {
+            if let colonRange = content.range(of: ":") ?? content.range(of: "："),
+               content.distance(from: content.startIndex, to: colonRange.lowerBound) <= 28 {
                 let candidateSpeaker = String(content[..<colonRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-                if candidateSpeaker.lowercased().hasPrefix("speaker") || candidateSpeaker.hasPrefix("说话人") {
+                let lower = candidateSpeaker.lowercased()
+                let isRecognizedSpeaker = lower == "me"
+                    || candidateSpeaker == "我"
+                    || lower == "others"
+                    || candidateSpeaker == "其他参会者"
+                    || lower.hasPrefix("speaker")
+                    || lower.hasPrefix("participant")
+                    || candidateSpeaker.hasPrefix("说话人")
+                    || knownNames.contains(lower)
+                if isRecognizedSpeaker {
                     let body = String(content[colonRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    turns.append(Turn(id: nextID, speaker: candidateSpeaker, timestamp: activeTimestamp, body: body))
+                    let source: MeetingSpeakerSource = (lower == "me" || candidateSpeaker == "我") ? .me : .remote
+                    turns.append(
+                        Turn(
+                            id: nextID,
+                            speakerKey: candidateSpeaker,
+                            source: source,
+                            timestamp: activeTimestamp,
+                            body: body
+                        )
+                    )
                     nextID += 1
                     continue
                 }
             }
 
-            turns.append(Turn(id: nextID, speaker: nil, timestamp: activeTimestamp, body: content))
+            turns.append(Turn(id: nextID, speakerKey: nil, source: nil, timestamp: activeTimestamp, body: content))
             nextID += 1
         }
 

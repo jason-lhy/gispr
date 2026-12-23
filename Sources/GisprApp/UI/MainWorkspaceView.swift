@@ -76,6 +76,7 @@ struct MainWorkspaceView: View {
             container.permissions.refresh()
             container.launchAtLogin.refresh()
             container.localModels.refreshDownloadedModels()
+            container.localDiarizer.refreshDownloadedState()
         }
     }
 

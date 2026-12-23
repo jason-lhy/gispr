@@ -8,6 +8,7 @@ final class AppContainer {
     let permissions = PermissionsManager()
     let launchAtLogin = LaunchAtLoginManager()
     let localModels = LocalModelManager()
+    let localDiarizer = LocalDiarizerManager()
     let audioDevices = AudioInputDeviceManager()
     let recorder = MicrophoneAudioRecorder()
     let controller: DictationSessionController
@@ -38,6 +39,8 @@ final class AppContainer {
             capture: MeetingAudioCapture(),
             aiService: GeminiMeetingService(),
             localFallbackProvider: localProvider,
+            localSegmentProvider: localProvider,
+            localSpeakerDiarizer: SpeakerKitDiarizerProvider(diarizerManager: localDiarizer),
             apiKeyReader: keychain,
             settingsProvider: { controller.settings },
             store: MeetingStore()
@@ -286,6 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return switch arguments[flagIndex + 1].lowercased() {
         case "dictation": (.dictation, .summary)
         case "meetings": (.meetings, .summary)
+        case "meetings-transcript": (.meetings, .transcript)
         case "meetings-ask": (.meetings, .ask)
         case "vocabulary": (.vocabulary, .summary)
         case "snippets": (.snippets, .summary)

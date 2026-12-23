@@ -31,6 +31,10 @@ public final class MeetingSessionController {
     private let capture: MeetingAudioCaptureProtocol
     private let aiService: MeetingAIService
     private let localFallbackProvider: TranscriptionProvider?
+    private let localSegmentProvider: LocalMeetingSegmentProvider?
+    private let localSpeakerDiarizer: LocalSpeakerDiarizer?
+    private let audioExporter: MeetingAudioExporting
+    private let maxSinglePassWindowSeconds: TimeInterval
     private let apiKeyReader: APIKeyReader
     private let settingsProvider: @MainActor () -> AppSettings
     private let store: MeetingStorage
@@ -42,6 +46,10 @@ public final class MeetingSessionController {
         capture: MeetingAudioCaptureProtocol,
         aiService: MeetingAIService,
         localFallbackProvider: TranscriptionProvider? = nil,
+        localSegmentProvider: LocalMeetingSegmentProvider? = nil,
+        localSpeakerDiarizer: LocalSpeakerDiarizer? = nil,
+        audioExporter: MeetingAudioExporting = AVFoundationMeetingAudioExporter(),
+        maxSinglePassWindowSeconds: TimeInterval = 2700,
         apiKeyReader: APIKeyReader,
         settingsProvider: @escaping @MainActor () -> AppSettings,
         store: MeetingStorage,
@@ -50,6 +58,10 @@ public final class MeetingSessionController {
         self.capture = capture
         self.aiService = aiService
         self.localFallbackProvider = localFallbackProvider
+        self.localSegmentProvider = localSegmentProvider
+        self.localSpeakerDiarizer = localSpeakerDiarizer
+        self.audioExporter = audioExporter
+        self.maxSinglePassWindowSeconds = max(60, maxSinglePassWindowSeconds)
         self.apiKeyReader = apiKeyReader
         self.settingsProvider = settingsProvider
         self.store = store
@@ -336,6 +348,34 @@ public final class MeetingSessionController {
         saveRecord(record)
     }
 
+    public func renameSpeaker(meetingID: UUID, speakerKey: String, newName: String) {
+        let key = speakerKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, var record = meetings.first(where: { $0.id == meetingID }) else { return }
+
+        let oldDisplay = record.displayName(forSpeakerKey: key)
+        let trimmedNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedNew.isEmpty || trimmedNew == key {
+            record.speakerNames.removeValue(forKey: key)
+        } else {
+            record.speakerNames[key] = trimmedNew
+        }
+
+        if !record.transcriptSegments.isEmpty {
+            record.transcript = MeetingTranscriptFormatter.render(
+                segments: record.transcriptSegments,
+                speakerNames: record.speakerNames
+            )
+        } else {
+            let newDisplay = record.displayName(forSpeakerKey: key)
+            record.transcript = MeetingTranscriptFormatter.renameSpeakerInPlainTranscript(
+                record.transcript,
+                from: oldDisplay,
+                to: newDisplay
+            )
+        }
+        saveRecord(record)
+    }
+
     public func deleteMeeting(id: UUID) {
         if activeMeetingID == id { return }
         if let updated = try? store.delete(id: id) {
@@ -354,6 +394,12 @@ public final class MeetingSessionController {
 
         guard totalChunks > 0 else {
             markFailed(meetingID: record.id, message: "No saved audio chunks found.")
+            return
+        }
+
+        let hasDualTracks = record.captureSystemAudio && record.chunks.allSatisfy(\.hasSeparateTracks)
+        if hasDualTracks {
+            await processDualTrackRecord(record, settings: currentSettings, apiKey: apiKey, audioDir: audioDir)
             return
         }
 
@@ -491,6 +537,486 @@ public final class MeetingSessionController {
         }
 
         return (routed.value.text, routed.value.modelID, routed.backend == .local)
+    }
+
+    private func processDualTrackRecord(
+        _ initialRecord: MeetingRecord,
+        settings: AppSettings,
+        apiKey: String,
+        audioDir: URL
+    ) async {
+        var record = initialRecord
+        state = .processing(meetingID: record.id, stage: .preparingAudio)
+
+        let micWAVs = record.chunks.compactMap { chunk in
+            chunk.micFileName.map { audioDir.appendingPathComponent($0) }
+        }
+        let sysWAVs = record.chunks.compactMap { chunk in
+            chunk.systemFileName.map { audioDir.appendingPathComponent($0) }
+        }
+
+        let micEnergy = AudioTrackAnalyzer.analyzeWAVFiles(micWAVs)
+        let sysEnergy = AudioTrackAnalyzer.analyzeWAVFiles(sysWAVs)
+        let micHasSpeech = micEnergy.hasSpeech()
+        let sysHasSpeech = sysEnergy.hasSpeech()
+
+        guard micHasSpeech || sysHasSpeech else {
+            record.transcriptSegments = []
+            record.transcript = ""
+            record.summaryMarkdown = ""
+            record.status = .completed
+            saveRecord(record)
+            state = .idle
+            return
+        }
+
+        let windows = Self.partitionChunksIntoWindows(record.chunks, maxWindowSeconds: maxSinglePassWindowSeconds)
+        let extraVocabulary = Self.extraVocabulary(for: record, settings: settings)
+        let combinedVocabulary = AppSettings.normalizeVocabulary(settings.normalizedVocabulary + extraVocabulary)
+        let remoteAttendees = settings.injectCalendarContextIntoAI
+            ? record.attendees.filter { !$0.isSelf }.map(\.preferredName).filter { !$0.isEmpty }
+            : []
+        let expectedRemoteCount = remoteAttendees.isEmpty ? nil : remoteAttendees.count
+
+        let service = self.aiService
+        let exporter = self.audioExporter
+        let segProvider = self.localSegmentProvider
+        let fallbackProvider = self.localFallbackProvider
+        let diarizer = self.localSpeakerDiarizer
+        let meetingID = record.id
+        let chunks = record.chunks
+        let dualTrackModelID = settings.resolvedDualTrackMeetingModelID
+        let localVariantID = settings.localModelPreset.variantID
+
+        let routed: RoutedOutcome<(mic: [MeetingTranscriptSegment], system: [MeetingTranscriptSegment], modelID: String)>
+        do {
+            routed = try await EngineFallbackRouter.route(
+                mode: settings.meetingEngineMode,
+                apiKey: apiKey,
+                runGemini: { [weak self] key in
+                    let exportDir = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("gispr-export-\(meetingID.uuidString)-\(UUID().uuidString)", isDirectory: true)
+                    defer { try? FileManager.default.removeItem(at: exportDir) }
+
+                    var allMicSegments: [MeetingTranscriptSegment] = []
+                    var allSysSegments: [MeetingTranscriptSegment] = []
+
+                    for (windowIndex, window) in windows.enumerated() {
+                        let windowStartOffset = window.first?.startOffsetSeconds ?? 0
+                        let windowDuration = window.reduce(0) { $0 + $1.durationSeconds }
+                        let windowMicWAVs = window.compactMap { $0.micFileName.map { audioDir.appendingPathComponent($0) } }
+                        let windowSysWAVs = window.compactMap { $0.systemFileName.map { audioDir.appendingPathComponent($0) } }
+                        let runMic = micHasSpeech && AudioTrackAnalyzer.analyzeWAVFiles(windowMicWAVs).hasSpeech()
+                        let runSys = sysHasSpeech && AudioTrackAnalyzer.analyzeWAVFiles(windowSysWAVs).hasSpeech()
+
+                        if runMic && runSys {
+                            await MainActor.run { [weak self] in
+                                self?.state = .processing(meetingID: meetingID, stage: .transcribingTrack(label: "Both"))
+                            }
+                            async let micTask = Self.transcribeGeminiTrack(
+                                wavs: windowMicWAVs,
+                                exportDir: exportDir,
+                                baseName: "window-\(windowIndex)-mic",
+                                windowStartOffset: windowStartOffset,
+                                windowDuration: windowDuration,
+                                role: .microphone,
+                                vocabulary: combinedVocabulary,
+                                expectedRemoteCount: nil,
+                                remoteAttendees: [],
+                                modelID: dualTrackModelID,
+                                apiKey: key,
+                                exporter: exporter,
+                                service: service
+                            )
+                            async let sysTask = Self.transcribeGeminiTrack(
+                                wavs: windowSysWAVs,
+                                exportDir: exportDir,
+                                baseName: "window-\(windowIndex)-sys",
+                                windowStartOffset: windowStartOffset,
+                                windowDuration: windowDuration,
+                                role: .systemAudio,
+                                vocabulary: combinedVocabulary,
+                                expectedRemoteCount: expectedRemoteCount,
+                                remoteAttendees: remoteAttendees,
+                                modelID: dualTrackModelID,
+                                apiKey: key,
+                                exporter: exporter,
+                                service: service
+                            )
+                            let (micWindowSegs, sysWindowSegs) = try await (micTask, sysTask)
+                            allMicSegments.append(contentsOf: micWindowSegs)
+                            allSysSegments.append(contentsOf: sysWindowSegs)
+                        } else if runMic {
+                            await MainActor.run { [weak self] in
+                                self?.state = .processing(meetingID: meetingID, stage: .transcribingTrack(label: "Me"))
+                            }
+                            let micWindowSegs = try await Self.transcribeGeminiTrack(
+                                wavs: windowMicWAVs,
+                                exportDir: exportDir,
+                                baseName: "window-\(windowIndex)-mic",
+                                windowStartOffset: windowStartOffset,
+                                windowDuration: windowDuration,
+                                role: .microphone,
+                                vocabulary: combinedVocabulary,
+                                expectedRemoteCount: nil,
+                                remoteAttendees: [],
+                                modelID: dualTrackModelID,
+                                apiKey: key,
+                                exporter: exporter,
+                                service: service
+                            )
+                            allMicSegments.append(contentsOf: micWindowSegs)
+                        } else if runSys {
+                            await MainActor.run { [weak self] in
+                                self?.state = .processing(meetingID: meetingID, stage: .transcribingTrack(label: "Others"))
+                            }
+                            let sysWindowSegs = try await Self.transcribeGeminiTrack(
+                                wavs: windowSysWAVs,
+                                exportDir: exportDir,
+                                baseName: "window-\(windowIndex)-sys",
+                                windowStartOffset: windowStartOffset,
+                                windowDuration: windowDuration,
+                                role: .systemAudio,
+                                vocabulary: combinedVocabulary,
+                                expectedRemoteCount: expectedRemoteCount,
+                                remoteAttendees: remoteAttendees,
+                                modelID: dualTrackModelID,
+                                apiKey: key,
+                                exporter: exporter,
+                                service: service
+                            )
+                            allSysSegments.append(contentsOf: sysWindowSegs)
+                        }
+                    }
+
+                    return (mic: allMicSegments, system: allSysSegments, modelID: dualTrackModelID)
+                },
+                runLocal: { [weak self] in
+                    guard segProvider != nil || fallbackProvider != nil else {
+                        throw TranscriptionError.localModelNotReady("Local model provider unavailable.")
+                    }
+
+                    let localWorkDir = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("gispr-local-\(meetingID.uuidString)-\(UUID().uuidString)", isDirectory: true)
+                    defer { try? FileManager.default.removeItem(at: localWorkDir) }
+
+                    var allMicSegments: [MeetingTranscriptSegment] = []
+                    var allSysSegments: [MeetingTranscriptSegment] = []
+
+                    if micHasSpeech {
+                        await MainActor.run { [weak self] in
+                            self?.state = .processing(meetingID: meetingID, stage: .transcribingTrack(label: "Me"))
+                        }
+                        let compactedMic = try SilenceCompactor.compactWAVFiles(
+                            micWAVs,
+                            outputDirectory: localWorkDir,
+                            baseName: "mic"
+                        )
+                        let rawMicPieces: [TimedTranscriptPiece]
+                        if compactedMic.didCompact, let singleURL = compactedMic.wavFiles.first {
+                            let compactedDur = compactedMic.timeMap?.compactedDurationSeconds ?? 0
+                            let pieces = try await Self.transcribeLocalTrackChunk(
+                                url: singleURL,
+                                duration: compactedDur,
+                                variant: localVariantID,
+                                vocabulary: combinedVocabulary,
+                                segmentProvider: segProvider,
+                                fallbackProvider: fallbackProvider
+                            )
+                            rawMicPieces = SilenceCompactor.remapPieces(pieces, using: compactedMic.timeMap)
+                        } else {
+                            var collected: [TimedTranscriptPiece] = []
+                            for chunk in chunks {
+                                guard let micName = chunk.micFileName else { continue }
+                                let url = audioDir.appendingPathComponent(micName)
+                                guard AudioTrackAnalyzer.analyzeWAVFiles([url]).hasSpeech() else { continue }
+                                let pieces = try await Self.transcribeLocalTrackChunk(
+                                    url: url,
+                                    duration: chunk.durationSeconds,
+                                    variant: localVariantID,
+                                    vocabulary: combinedVocabulary,
+                                    segmentProvider: segProvider,
+                                    fallbackProvider: fallbackProvider
+                                )
+                                for piece in pieces {
+                                    collected.append(
+                                        TimedTranscriptPiece(
+                                            startSeconds: chunk.startOffsetSeconds + piece.startSeconds,
+                                            endSeconds: chunk.startOffsetSeconds + piece.endSeconds,
+                                            text: piece.text
+                                        )
+                                    )
+                                }
+                            }
+                            rawMicPieces = collected
+                        }
+
+                        for piece in rawMicPieces {
+                            allMicSegments.append(
+                                MeetingTranscriptSegment(
+                                    startSeconds: piece.startSeconds,
+                                    endSeconds: piece.endSeconds,
+                                    speakerKey: "Me",
+                                    source: .me,
+                                    text: piece.text
+                                )
+                            )
+                        }
+                    }
+
+                    if sysHasSpeech {
+                        await MainActor.run { [weak self] in
+                            self?.state = .processing(meetingID: meetingID, stage: .transcribingTrack(label: "Others"))
+                        }
+                        let compactedSys = try SilenceCompactor.compactWAVFiles(
+                            sysWAVs,
+                            outputDirectory: localWorkDir,
+                            baseName: "sys"
+                        )
+                        let sysPiecesOnTimeline: [TimedTranscriptPiece]
+                        if compactedSys.didCompact, let singleURL = compactedSys.wavFiles.first {
+                            let compactedDur = compactedSys.timeMap?.compactedDurationSeconds ?? 0
+                            sysPiecesOnTimeline = try await Self.transcribeLocalTrackChunk(
+                                url: singleURL,
+                                duration: compactedDur,
+                                variant: localVariantID,
+                                vocabulary: combinedVocabulary,
+                                segmentProvider: segProvider,
+                                fallbackProvider: fallbackProvider
+                            )
+                        } else {
+                            var collected: [TimedTranscriptPiece] = []
+                            for chunk in chunks {
+                                guard let sysName = chunk.systemFileName else { continue }
+                                let url = audioDir.appendingPathComponent(sysName)
+                                guard AudioTrackAnalyzer.analyzeWAVFiles([url]).hasSpeech() else { continue }
+                                let pieces = try await Self.transcribeLocalTrackChunk(
+                                    url: url,
+                                    duration: chunk.durationSeconds,
+                                    variant: localVariantID,
+                                    vocabulary: combinedVocabulary,
+                                    segmentProvider: segProvider,
+                                    fallbackProvider: fallbackProvider
+                                )
+                                for piece in pieces {
+                                    collected.append(
+                                        TimedTranscriptPiece(
+                                            startSeconds: chunk.startOffsetSeconds + piece.startSeconds,
+                                            endSeconds: chunk.startOffsetSeconds + piece.endSeconds,
+                                            text: piece.text
+                                        )
+                                    )
+                                }
+                            }
+                            sysPiecesOnTimeline = collected
+                        }
+
+                        var diarizationSpans: [DiarizationSpan] = []
+                        if let diarizer, !sysPiecesOnTimeline.isEmpty {
+                            await MainActor.run { [weak self] in
+                                self?.state = .processing(meetingID: meetingID, stage: .transcribingTrack(label: "Diarizing"))
+                            }
+                            diarizationSpans = (try? await diarizer.diarize(
+                                wavURLs: compactedSys.wavFiles,
+                                expectedSpeakerCount: nil
+                            )) ?? []
+                        }
+
+                        let assigned = TranscriptMerger.assignSpeakers(
+                            to: sysPiecesOnTimeline,
+                            diarizationSpans: diarizationSpans,
+                            fallbackSpeaker: "Others"
+                        )
+                        allSysSegments = SilenceCompactor.remapSegments(assigned, using: compactedSys.timeMap)
+                    }
+
+                    return (mic: allMicSegments, system: allSysSegments, modelID: localVariantID)
+                }
+            )
+        } catch {
+            markFailed(meetingID: record.id, message: error.localizedDescription)
+            return
+        }
+
+        let mergedSegments = TranscriptMerger.merge(
+            micSegments: routed.value.mic,
+            systemSegments: routed.value.system,
+            micEnergy: micEnergy,
+            systemEnergy: sysEnergy
+        )
+        let fullTranscript = MeetingTranscriptFormatter.render(
+            segments: mergedSegments,
+            speakerNames: record.speakerNames
+        )
+
+        record.transcriptSegments = mergedSegments
+        record.transcript = fullTranscript
+        record.transcriptModelID = routed.value.modelID
+
+        guard !fullTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            record.summaryMarkdown = ""
+            record.status = .completed
+            saveRecord(record)
+            state = .idle
+            return
+        }
+
+        if settings.meetingEngineMode == .localOnly || apiKey.isEmpty {
+            if settings.meetingEngineMode == .localOnly {
+                record.summaryMarkdown = "Meetings engine is set to Local. Switch Meetings to Gemini or Auto (or click Regenerate with a Gemini API key) to generate structured notes."
+            } else if routed.backend == .local || apiKey.isEmpty {
+                record.summaryMarkdown = "Add a Gemini API key in Settings to generate structured meeting notes."
+            }
+            record.status = .completed
+            saveRecord(record)
+            state = .idle
+            return
+        }
+
+        let resolvedSummaryModelID = settings.resolvedMeetingSummaryModelID
+        let contextHint = Self.contextHint(for: record, settings: settings)
+        state = .processing(meetingID: record.id, stage: .summarizing)
+        do {
+            let summary = try await aiService.summarizeMeeting(
+                title: record.title,
+                transcript: fullTranscript,
+                template: record.summaryTemplate,
+                context: contextHint,
+                modelID: resolvedSummaryModelID,
+                apiKey: apiKey
+            )
+            record.summaryMarkdown = summary
+            record.summaryModelID = resolvedSummaryModelID
+            record.status = .completed
+            saveRecord(record)
+            state = .idle
+        } catch {
+            record.status = .failed("Summary failed (transcript saved): \(error.localizedDescription)")
+            saveRecord(record)
+            state = .failed(meetingID: record.id, message: "Summary failed (transcript saved): \(error.localizedDescription)")
+        }
+    }
+
+    private static func transcribeGeminiTrack(
+        wavs: [URL],
+        exportDir: URL,
+        baseName: String,
+        windowStartOffset: TimeInterval,
+        windowDuration: TimeInterval,
+        role: MeetingAudioTrackRole,
+        vocabulary: [String],
+        expectedRemoteCount: Int?,
+        remoteAttendees: [String],
+        modelID: String,
+        apiKey: String,
+        exporter: MeetingAudioExporting,
+        service: MeetingAIService
+    ) async throws -> [MeetingTranscriptSegment] {
+        let compacted = try SilenceCompactor.compactWAVFiles(
+            wavs,
+            outputDirectory: exportDir,
+            baseName: baseName
+        )
+        let exported = try exporter.exportTrack(
+            wavFiles: compacted.wavFiles,
+            outputDirectory: exportDir,
+            baseName: baseName
+        )
+        let hint = MeetingTrackTranscriptionHint(
+            role: role,
+            customVocabulary: vocabulary,
+            expectedRemoteParticipantCount: expectedRemoteCount,
+            attendeeNames: remoteAttendees,
+            trackDurationSeconds: compacted.timeMap?.compactedDurationSeconds ?? windowDuration
+        )
+        do {
+            let segments = try await service.transcribeTrackSegments(
+                fileURL: exported.url,
+                mimeType: exported.mimeType,
+                modelID: modelID,
+                hint: hint,
+                apiKey: apiKey
+            )
+            let remapped = SilenceCompactor.remapSegments(segments, using: compacted.timeMap)
+            return offsetSegments(remapped, by: windowStartOffset)
+        } catch TranscriptionError.emptyTranscript {
+            return []
+        }
+    }
+
+    private static func transcribeLocalTrackChunk(
+        url: URL,
+        duration: TimeInterval,
+        variant: String,
+        vocabulary: [String],
+        segmentProvider: LocalMeetingSegmentProvider?,
+        fallbackProvider: TranscriptionProvider?
+    ) async throws -> [TimedTranscriptPiece] {
+        do {
+            if let segmentProvider {
+                return try await segmentProvider.transcribeSegments(
+                    wavURL: url,
+                    variant: variant,
+                    customVocabulary: vocabulary
+                )
+            }
+            guard let fallbackProvider else {
+                throw TranscriptionError.localModelNotReady("Local model provider unavailable.")
+            }
+            let clip = AudioClip(wavData: try Data(contentsOf: url), durationSeconds: duration)
+            let request = TranscriptionRequest(
+                audio: clip,
+                modelID: variant,
+                usesDedicatedTranscribeConfig: false,
+                customVocabulary: vocabulary,
+                engineMode: .localOnly,
+                localModelVariant: variant
+            )
+            let result = try await fallbackProvider.transcribe(request, apiKey: "")
+            let cleaned = TextPostProcessor.clean(result.text)
+            guard !cleaned.isEmpty else { return [] }
+            return [TimedTranscriptPiece(startSeconds: 0, endSeconds: duration, text: cleaned)]
+        } catch TranscriptionError.emptyTranscript {
+            return []
+        }
+    }
+
+    private static func partitionChunksIntoWindows(
+        _ chunks: [MeetingChunk],
+        maxWindowSeconds: TimeInterval
+    ) -> [[MeetingChunk]] {
+        guard !chunks.isEmpty else { return [] }
+        var windows: [[MeetingChunk]] = []
+        var current: [MeetingChunk] = []
+        var currentDuration: TimeInterval = 0
+
+        for chunk in chunks {
+            if !current.isEmpty && currentDuration + chunk.durationSeconds > maxWindowSeconds {
+                windows.append(current)
+                current = [chunk]
+                currentDuration = chunk.durationSeconds
+            } else {
+                current.append(chunk)
+                currentDuration += chunk.durationSeconds
+            }
+        }
+        if !current.isEmpty {
+            windows.append(current)
+        }
+        return windows
+    }
+
+    private static func offsetSegments(
+        _ segments: [MeetingTranscriptSegment],
+        by offset: TimeInterval
+    ) -> [MeetingTranscriptSegment] {
+        guard offset > 0 else { return segments }
+        return segments.map { seg in
+            var copy = seg
+            copy.startSeconds += offset
+            copy.endSeconds += offset
+            return copy
+        }
     }
 
     private static func extraVocabulary(for record: MeetingRecord, settings: AppSettings) -> [String] {

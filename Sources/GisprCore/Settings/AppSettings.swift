@@ -260,6 +260,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
         return meetingModelPreset.defaultModelID
     }
 
+    public var resolvedDualTrackMeetingModelID: String {
+        let base = resolvedMeetingTranscribeModelID
+        if GeminiModelPreset.usesDedicatedTranscribeConfig(forModelID: base) {
+            return GeminiModelPreset.flash38.defaultModelID
+        }
+        return base
+    }
+
     public var resolvedMeetingSummaryModelID: String {
         if meetingSummaryModelPreset == .custom {
             let trimmed = meetingSummaryCustomModelID.trimmingCharacters(in: .whitespacesAndNewlines)

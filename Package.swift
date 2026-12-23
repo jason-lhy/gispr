@@ -21,6 +21,7 @@ let package = Package(
             dependencies: [
                 "GisprCore",
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
+                .product(name: "SpeakerKit", package: "argmax-oss-swift"),
             ]
         ),
         .testTarget(

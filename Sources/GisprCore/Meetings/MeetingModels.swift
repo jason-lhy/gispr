@@ -73,7 +73,40 @@ public struct MeetingQAEntry: Codable, Equatable, Hashable, Identifiable, Sendab
     }
 }
 
+public enum MeetingSpeakerSource: String, Codable, Equatable, Hashable, Sendable {
+    case me
+    case remote
+    case mixed
+}
+
+public struct MeetingTranscriptSegment: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public var startSeconds: TimeInterval
+    public var endSeconds: TimeInterval
+    public var speakerKey: String
+    public var source: MeetingSpeakerSource
+    public var text: String
+
+    public init(
+        id: UUID = UUID(),
+        startSeconds: TimeInterval,
+        endSeconds: TimeInterval,
+        speakerKey: String,
+        source: MeetingSpeakerSource,
+        text: String
+    ) {
+        self.id = id
+        self.startSeconds = max(0, startSeconds)
+        self.endSeconds = max(self.startSeconds, endSeconds)
+        self.speakerKey = speakerKey
+        self.source = source
+        self.text = text
+    }
+}
+
 public enum MeetingProcessingStage: Equatable, Sendable {
+    case preparingAudio
+    case transcribingTrack(label: String)
     case transcribing(chunkIndex: Int, totalChunks: Int)
     case summarizing
 }
@@ -104,19 +137,48 @@ public enum MeetingRecordStatus: Codable, Equatable, Sendable {
 public struct MeetingChunk: Codable, Equatable, Sendable {
     public let index: Int
     public let fileName: String
+    public let micFileName: String?
+    public let systemFileName: String?
     public let startOffsetSeconds: TimeInterval
     public let durationSeconds: TimeInterval
 
     public init(
         index: Int,
         fileName: String,
+        micFileName: String? = nil,
+        systemFileName: String? = nil,
         startOffsetSeconds: TimeInterval,
         durationSeconds: TimeInterval
     ) {
         self.index = index
         self.fileName = fileName
+        self.micFileName = micFileName
+        self.systemFileName = systemFileName
         self.startOffsetSeconds = startOffsetSeconds
         self.durationSeconds = durationSeconds
+    }
+
+    public var hasSeparateTracks: Bool {
+        micFileName != nil && systemFileName != nil
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case index
+        case fileName
+        case micFileName
+        case systemFileName
+        case startOffsetSeconds
+        case durationSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.index = try container.decode(Int.self, forKey: .index)
+        self.fileName = try container.decode(String.self, forKey: .fileName)
+        self.micFileName = try container.decodeIfPresent(String.self, forKey: .micFileName)
+        self.systemFileName = try container.decodeIfPresent(String.self, forKey: .systemFileName)
+        self.startOffsetSeconds = try container.decode(TimeInterval.self, forKey: .startOffsetSeconds)
+        self.durationSeconds = try container.decode(TimeInterval.self, forKey: .durationSeconds)
     }
 }
 
@@ -130,6 +192,8 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
     public var summaryTemplate: MeetingSummaryTemplate
     public var chunks: [MeetingChunk]
     public var transcript: String
+    public var transcriptSegments: [MeetingTranscriptSegment]
+    public var speakerNames: [String: String]
     public var summaryMarkdown: String
     public var transcriptModelID: String
     public var summaryModelID: String
@@ -153,6 +217,8 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         summaryTemplate: MeetingSummaryTemplate = .general,
         chunks: [MeetingChunk] = [],
         transcript: String = "",
+        transcriptSegments: [MeetingTranscriptSegment] = [],
+        speakerNames: [String: String] = [:],
         summaryMarkdown: String = "",
         transcriptModelID: String = "",
         summaryModelID: String = "",
@@ -175,6 +241,8 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.summaryTemplate = summaryTemplate
         self.chunks = chunks
         self.transcript = transcript
+        self.transcriptSegments = transcriptSegments
+        self.speakerNames = speakerNames
         self.summaryMarkdown = summaryMarkdown
         self.transcriptModelID = transcriptModelID
         self.summaryModelID = summaryModelID
@@ -199,6 +267,8 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         case summaryTemplate
         case chunks
         case transcript
+        case transcriptSegments
+        case speakerNames
         case summaryMarkdown
         case transcriptModelID
         case summaryModelID
@@ -224,6 +294,8 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.summaryTemplate = try container.decodeIfPresent(MeetingSummaryTemplate.self, forKey: .summaryTemplate) ?? .general
         self.chunks = try container.decodeIfPresent([MeetingChunk].self, forKey: .chunks) ?? []
         self.transcript = try container.decodeIfPresent(String.self, forKey: .transcript) ?? ""
+        self.transcriptSegments = try container.decodeIfPresent([MeetingTranscriptSegment].self, forKey: .transcriptSegments) ?? []
+        self.speakerNames = try container.decodeIfPresent([String: String].self, forKey: .speakerNames) ?? [:]
         self.summaryMarkdown = try container.decodeIfPresent(String.self, forKey: .summaryMarkdown) ?? ""
         self.transcriptModelID = try container.decodeIfPresent(String.self, forKey: .transcriptModelID) ?? ""
         self.summaryModelID = try container.decodeIfPresent(String.self, forKey: .summaryModelID) ?? ""
@@ -236,6 +308,34 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.meetingURL = try container.decodeIfPresent(String.self, forKey: .meetingURL)
         self.calendarNotes = try container.decodeIfPresent(String.self, forKey: .calendarNotes) ?? ""
         self.status = try container.decodeIfPresent(MeetingRecordStatus.self, forKey: .status) ?? .completed
+    }
+
+    public func displayName(forSpeakerKey key: String) -> String {
+        if let mapped = speakerNames[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !mapped.isEmpty {
+            return mapped
+        }
+        return key
+    }
+
+    public var orderedSpeakerKeys: [String] {
+        var seen = Set<String>()
+        var remote: [String] = []
+        var hasMe = false
+
+        for segment in transcriptSegments {
+            let key = segment.speakerKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            if key == "Me" || segment.source == .me {
+                hasMe = true
+                continue
+            }
+            if seen.insert(key).inserted {
+                remote.append(key)
+            }
+        }
+
+        return (hasMe ? ["Me"] : []) + remote
     }
 
     public func exportMarkdown() -> String {

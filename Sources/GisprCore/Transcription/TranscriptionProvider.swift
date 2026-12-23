@@ -82,6 +82,45 @@ public enum TranscriptionError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+public struct TimedTranscriptPiece: Equatable, Sendable {
+    public let startSeconds: TimeInterval
+    public let endSeconds: TimeInterval
+    public let text: String
+
+    public init(startSeconds: TimeInterval, endSeconds: TimeInterval, text: String) {
+        self.startSeconds = max(0, startSeconds)
+        self.endSeconds = max(self.startSeconds, endSeconds)
+        self.text = text
+    }
+}
+
+public struct DiarizationSpan: Equatable, Sendable {
+    public let startSeconds: TimeInterval
+    public let endSeconds: TimeInterval
+    public let speakerIndex: Int
+
+    public init(startSeconds: TimeInterval, endSeconds: TimeInterval, speakerIndex: Int) {
+        self.startSeconds = max(0, startSeconds)
+        self.endSeconds = max(self.startSeconds, endSeconds)
+        self.speakerIndex = speakerIndex
+    }
+}
+
+public protocol LocalSpeakerDiarizer: Sendable {
+    func diarize(
+        wavURLs: [URL],
+        expectedSpeakerCount: Int?
+    ) async throws -> [DiarizationSpan]
+}
+
+public protocol LocalMeetingSegmentProvider: Sendable {
+    func transcribeSegments(
+        wavURL: URL,
+        variant: String,
+        customVocabulary: [String]
+    ) async throws -> [TimedTranscriptPiece]
+}
+
 public protocol TranscriptionProvider: Sendable {
     func transcribe(_ request: TranscriptionRequest, apiKey: String) async throws -> TranscriptionResult
     func validateConnection(modelID: String, apiKey: String) async throws

@@ -637,26 +637,29 @@ struct MeetingsView: View {
                             }
                         }
 
-                        HStack(spacing: 7) {
-                            Text(meeting.createdAt, style: .date)
-                            Text(meeting.createdAt, style: .time)
-                                .monospacedDigit()
-                            Text(MeetingRecord.formatDuration(meeting.durationSeconds))
-                                .monospacedDigit()
-                            Text(meeting.captureSystemAudio ? s.t("Mic + System", "麦克风 + 系统") : s.t("Mic only", "仅麦克风"))
-                            if !meeting.microphoneName.isEmpty {
-                                Text(meeting.microphoneName)
-                                    .lineLimit(1)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                Text(meeting.createdAt, style: .date)
+                                Text(meeting.createdAt, style: .time)
+                                    .monospacedDigit()
+                                Text(MeetingRecord.formatDuration(meeting.durationSeconds))
+                                    .monospacedDigit()
+                                Text(meeting.captureSystemAudio ? s.t("Mic + System", "麦克风 + 系统") : s.t("Mic only", "仅麦克风"))
+                                if !meeting.microphoneName.isEmpty {
+                                    Text(meeting.microphoneName)
+                                        .lineLimit(1)
+                                }
+                                if !meeting.summaryModelID.isEmpty {
+                                    Text(MeetingSummaryModelPreset.displayShortLabel(for: meeting.summaryModelID))
+                                        .lineLimit(1)
+                                }
+                                Text(s.meetingStatusLabel(meeting.status))
+                                    .foregroundStyle(statusColor(for: meeting.status))
                             }
-                            if !meeting.summaryModelID.isEmpty {
-                                Text(MeetingSummaryModelPreset.displayShortLabel(for: meeting.summaryModelID))
-                                    .lineLimit(1)
-                            }
-                            Text(s.meetingStatusLabel(meeting.status))
-                                .foregroundStyle(statusColor(for: meeting.status))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textTertiary)
                         }
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.textTertiary)
                     }
 
                     Spacer()
@@ -918,8 +921,22 @@ struct MeetingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 4)
                 } else {
-                    MeetingTranscriptView(transcript: meeting.transcript, theme: theme)
-                        .padding(.vertical, 2)
+                    MeetingTranscriptView(
+                        transcript: meeting.transcript,
+                        segments: meeting.transcriptSegments,
+                        speakerNames: meeting.speakerNames,
+                        attendees: meeting.attendees,
+                        theme: theme,
+                        language: container.controller.settings.appLanguage,
+                        onRenameSpeaker: { speakerKey, newName in
+                            meetingController.renameSpeaker(
+                                meetingID: meeting.id,
+                                speakerKey: speakerKey,
+                                newName: newName
+                            )
+                        }
+                    )
+                    .padding(.vertical, 2)
                 }
             }
 
@@ -1154,6 +1171,7 @@ struct MeetingsView: View {
             .foregroundStyle(tint ?? theme.textSecondary)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
+            .fixedSize(horizontal: true, vertical: false)
             .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
@@ -1383,6 +1401,18 @@ struct MeetingsView: View {
 
     private func processingLabel(_ stage: MeetingProcessingStage) -> String {
         switch stage {
+        case .preparingAudio:
+            s.t("Preparing audio tracks...", "正在准备双轨音频...")
+        case .transcribingTrack(let label):
+            if label == "Both" {
+                s.t("Transcribing your voice & remote participants in parallel...", "正在并行转写你和其他参会者的声音...")
+            } else if label == "Diarizing" {
+                s.t("Separating remote speakers locally...", "正在本地分离远端说话人...")
+            } else if label == "Me" {
+                s.t("Transcribing your voice (Me)...", "正在转写你的声音（我）...")
+            } else {
+                s.t("Transcribing & diarizing remote participants...", "正在转写并区分其他参会者...")
+            }
         case .transcribing(let index, let total):
             s.t("Transcribing chunk \(index) of \(total)...", "正在转写第 \(index) / \(total) 段音频...")
         case .summarizing:

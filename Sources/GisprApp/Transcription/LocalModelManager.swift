@@ -165,6 +165,52 @@ final class LocalModelManager {
         return segments.map(\.text).joined(separator: " ")
     }
 
+    func transcribeSamplesWithTimestamps(
+        _ samples: [Float],
+        variant: String,
+        customVocabulary: [String]
+    ) async throws -> [TimedTranscriptPiece] {
+        let kit = try await loadIfDownloaded(variant: variant)
+        let detectedLanguage = try? await kit.detectLangauge(audioArray: samples).language
+
+        var promptTokens: [Int]?
+        if let tokenizer = kit.tokenizer,
+           let prompt = TextPostProcessor.whisperConditioningPrompt(
+               language: detectedLanguage,
+               vocabulary: customVocabulary
+           ) {
+            let encoded = tokenizer.encode(text: prompt)
+                .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+            if !encoded.isEmpty {
+                promptTokens = encoded
+            }
+        }
+
+        let options = DecodingOptions(
+            task: .transcribe,
+            language: detectedLanguage,
+            temperature: 0.0,
+            usePrefillPrompt: true,
+            detectLanguage: detectedLanguage == nil,
+            skipSpecialTokens: true,
+            withoutTimestamps: false,
+            wordTimestamps: false,
+            promptTokens: promptTokens
+        )
+
+        let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
+        return results.flatMap(\.segments).compactMap { segment in
+            guard segment.noSpeechProb <= 0.75 else { return nil }
+            let cleaned = TextPostProcessor.clean(segment.text)
+            guard !cleaned.isEmpty else { return nil }
+            return TimedTranscriptPiece(
+                startSeconds: TimeInterval(segment.start),
+                endSeconds: TimeInterval(segment.end),
+                text: cleaned
+            )
+        }
+    }
+
     func loadIfDownloaded(variant: String) async throws -> WhisperKit {
         if let whisperKit, loadedVariant == variant {
             return whisperKit

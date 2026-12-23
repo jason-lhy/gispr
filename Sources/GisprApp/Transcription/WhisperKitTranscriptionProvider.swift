@@ -43,3 +43,29 @@ struct WhisperKitTranscriptionProvider: TranscriptionProvider {
 
     func validateConnection(modelID: String, apiKey: String) async throws {}
 }
+
+extension WhisperKitTranscriptionProvider: LocalMeetingSegmentProvider {
+    func transcribeSegments(
+        wavURL: URL,
+        variant: String,
+        customVocabulary: [String]
+    ) async throws -> [TimedTranscriptPiece] {
+        let data = try Data(contentsOf: wavURL)
+        let samples = WAVEncoder.decodePCM16MonoToFloats(data)
+        guard !samples.isEmpty else { return [] }
+
+        do {
+            return try await localModels.transcribeSamplesWithTimestamps(
+                samples,
+                variant: variant,
+                customVocabulary: customVocabulary
+            )
+        } catch let error as TranscriptionError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw TranscriptionError.networkError("Local transcription failed: \(error.localizedDescription)")
+        }
+    }
+}
