@@ -7,7 +7,7 @@ struct MeetingMarkdownView: View {
     let theme: GisprTheme
     var language: AppLanguage = .english
     var onToggleTask: ((Int) -> Void)? = nil
-    var maxWidth: CGFloat? = 660
+    var maxWidth: CGFloat? = 760
 
     private enum Block: Identifiable {
         case heading(id: Int, text: String)
@@ -401,7 +401,7 @@ struct MeetingTranscriptView: View {
                 }
             }
         }
-        .frame(maxWidth: 660, alignment: .leading)
+        .frame(maxWidth: 760, alignment: .leading)
     }
 
     private func speakerFilterBar(speakerOrder: [String], strings s: AppStrings) -> some View {

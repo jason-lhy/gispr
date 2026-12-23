@@ -29,23 +29,31 @@ struct SettingsView: View {
     private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(s.destinationTitle(.settings))
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(theme.textPrimary)
+        GeometryReader { proxy in
+            let hPad: CGFloat = proxy.size.width < 660 ? 16 : 28
+            let topPad: CGFloat = proxy.size.width < 660 ? 20 : 28
 
-                shortcutsAndBehaviorSection
-                geminiSection
-                meetingsSection
-                calendarSection
-                localModelSection
-                permissionsSection
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(s.destinationTitle(.settings))
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+
+                    shortcutsAndBehaviorSection
+                    geminiSection
+                    meetingsSection
+                    calendarSection
+                    localModelSection
+                    permissionsSection
+                }
+                .frame(maxWidth: 720, alignment: .leading)
+                .padding(.horizontal, hPad)
+                .padding(.top, topPad)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-            .padding(.bottom, 24)
+            .scrollContentBackground(.hidden)
+            .background(theme.canvas)
         }
         .onAppear {
             if apiKeyDraft.isEmpty {

@@ -161,12 +161,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let snapshotPath {
             Task { @MainActor [weak self] in
-                if let window = self?.mainWindowController?.window {
-                    window.setContentSize(Self.parseWindowSize(from: ProcessInfo.processInfo.environment))
-                    window.center()
+                guard let self, let window = self.mainWindowController?.window else { return }
+                let targetSize = Self.parseWindowSize(from: ProcessInfo.processInfo.environment)
+                window.setContentSize(targetSize)
+                window.contentView?.setFrameSize(targetSize)
+                window.contentView?.needsLayout = true
+                window.orderBack(nil)
+                try? await Task.sleep(for: .milliseconds(900))
+                if window.contentLayoutRect.size != targetSize {
+                    window.setContentSize(targetSize)
+                    window.contentView?.setFrameSize(targetSize)
+                    try? await Task.sleep(for: .milliseconds(200))
                 }
-                try? await Task.sleep(for: .milliseconds(1000))
-                self?.writeWindowSnapshot(to: snapshotPath)
+                self.writeWindowSnapshot(to: snapshotPath)
                 NSApp.terminate(nil)
             }
             return
@@ -196,8 +203,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let targetView = window.contentView?.superview ?? window.contentView else {
             return
         }
+        window.backgroundColor = NSColor.windowBackgroundColor
+        window.isOpaque = true
+        targetView.wantsLayer = true
         targetView.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
+        window.display()
         let bounds = targetView.bounds
         guard let rep = targetView.bitmapImageRepForCachingDisplay(in: bounds) else {
             return
@@ -270,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titlebarAppearsTransparent = true
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 760, height: 520)
+        window.contentMinSize = NSSize(width: 640, height: 480)
         window.setContentSize(Self.parseWindowSize(from: ProcessInfo.processInfo.environment))
         window.center()
 
@@ -299,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static func parseWindowSize(from environment: [String: String]) -> NSSize {
-        let defaultSize = NSSize(width: 880, height: 580)
+        let defaultSize = NSSize(width: 960, height: 640)
         guard let raw = environment["GISPR_WINDOW_SIZE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
             return defaultSize
@@ -308,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard parts.count == 2,
               let width = Double(parts[0]),
               let height = Double(parts[1]),
-              width >= 760, height >= 520 else {
+              width >= 600, height >= 460 else {
             return defaultSize
         }
         return NSSize(width: width, height: height)

@@ -22,49 +22,66 @@ struct DictationHomeView: View {
     private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                    .padding(.horizontal, 28)
-                    .padding(.top, 28)
-                    .padding(.bottom, 16)
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let hPad: CGFloat = width < 640 ? 16 : 28
+            let topPad: CGFloat = width < 640 ? 20 : 28
+            let isCompact = width < 580
 
-                searchAndFilterBar
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, controller.history.isEmpty ? 14 : 10)
+            ZStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header(isCompact: isCompact)
+                        .frame(maxWidth: 860, alignment: .leading)
+                        .padding(.horizontal, hPad)
+                        .padding(.top, topPad)
+                        .padding(.bottom, 16)
+                        .frame(maxWidth: .infinity, alignment: .center)
 
-                if !controller.history.isEmpty {
-                    historyMetaBar
-                        .padding(.horizontal, 28)
-                        .padding(.bottom, 10)
+                    searchAndFilterBar(isCompact: isCompact)
+                        .frame(maxWidth: 860, alignment: .leading)
+                        .padding(.horizontal, hPad)
+                        .padding(.bottom, controller.history.isEmpty ? 14 : 10)
+                        .frame(maxWidth: .infinity, alignment: .center)
+
+                    if !controller.history.isEmpty {
+                        historyMetaBar
+                            .frame(maxWidth: 860, alignment: .leading)
+                            .padding(.horizontal, hPad)
+                            .padding(.bottom, 10)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+
+                    if let failed = controller.lastFailedDictation {
+                        failedBanner(failed)
+                            .frame(maxWidth: 860, alignment: .leading)
+                            .padding(.horizontal, hPad)
+                            .padding(.bottom, 12)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+
+                    feedContent(hPad: hPad)
                 }
 
-                if let failed = controller.lastFailedDictation {
-                    failedBanner(failed)
-                        .padding(.horizontal, 28)
-                        .padding(.bottom, 12)
-                }
-
-                feedContent
+                floatingStudioPill
+                    .padding(.bottom, 22)
             }
-
-            floatingStudioPill
-                .padding(.bottom, 22)
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
+    private func header(isCompact: Bool) -> some View {
+        let maxPills = isCompact ? 1 : 3
+        return HStack(alignment: .center, spacing: 10) {
             Text(s.t("Dictation", "听写"))
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(theme.textPrimary)
+                .lineLimit(1)
 
             HStack(spacing: 5) {
-                ForEach(controller.settings.hotkeys.prefix(3), id: \.self) { binding in
+                ForEach(controller.settings.hotkeys.prefix(maxPills), id: \.self) { binding in
                     KeycapPill(label: binding.shortLabel, theme: theme)
                 }
-                if controller.settings.hotkeys.count > 3 {
-                    Text("+\(controller.settings.hotkeys.count - 3)")
+                if controller.settings.hotkeys.count > maxPills {
+                    Text("+\(controller.settings.hotkeys.count - maxPills)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(theme.textTertiary)
                 }
@@ -115,57 +132,69 @@ struct DictationHomeView: View {
         controller.history.reduce(0) { $0 + $1.text.count }
     }
 
-    private var searchAndFilterBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.textTertiary)
-                TextField(s.t("Search dictations...", "搜索听写记录..."), text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.textPrimary)
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.textTertiary)
-                    }
-                    .buttonStyle(.plain)
+    @ViewBuilder
+    private func searchAndFilterBar(isCompact: Bool) -> some View {
+        let searchBox = HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(theme.textTertiary)
+            TextField(s.t("Search dictations...", "搜索听写记录..."), text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.textPrimary)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textTertiary)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            )
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(theme.border, lineWidth: 1)
+        )
 
-            HStack(spacing: 4) {
-                ForEach(HistoryFilter.allCases) { item in
-                    let isSelected = filter == item
-                    Button {
-                        filter = item
-                    } label: {
-                        Text(filterLabel(item))
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                Capsule()
-                                    .fill(isSelected ? theme.selection : .clear)
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
+        let filterPills = HStack(spacing: 4) {
+            ForEach(HistoryFilter.allCases) { item in
+                let isSelected = filter == item
+                Button {
+                    filter = item
+                } label: {
+                    Text(filterLabel(item))
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? theme.selection : .clear)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(isSelected ? theme.border : .clear, lineWidth: 1)
+                        )
                 }
+                .buttonStyle(.plain)
+            }
+        }
+
+        if isCompact {
+            VStack(alignment: .leading, spacing: 8) {
+                searchBox
+                filterPills
+            }
+        } else {
+            HStack(spacing: 10) {
+                searchBox
+                filterPills
             }
         }
     }
@@ -211,7 +240,7 @@ struct DictationHomeView: View {
     }
 
     @ViewBuilder
-    private var feedContent: some View {
+    private func feedContent(hPad: CGFloat) -> some View {
         let entries = filteredHistory
 
         if controller.history.isEmpty {
@@ -231,6 +260,7 @@ struct DictationHomeView: View {
                     .frame(maxWidth: 360)
                 Spacer()
             }
+            .padding(.horizontal, hPad)
             .padding(.bottom, 76)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if entries.isEmpty {
@@ -244,6 +274,7 @@ struct DictationHomeView: View {
                     .foregroundStyle(theme.textSecondary)
                 Spacer()
             }
+            .padding(.horizontal, hPad)
             .padding(.bottom, 76)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -253,9 +284,11 @@ struct DictationHomeView: View {
                         historyCard(entry)
                     }
                 }
-                .padding(.horizontal, 28)
+                .frame(maxWidth: 860, alignment: .leading)
+                .padding(.horizontal, hPad)
                 .padding(.top, 2)
                 .padding(.bottom, 92)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
         }
     }
