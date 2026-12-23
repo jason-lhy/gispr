@@ -36,6 +36,7 @@ struct MeetingsView: View {
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
     private var meetingController: MeetingSessionController { container.meetingController }
+    private var audioPlayer: MeetingAudioPlayer { container.meetingAudioPlayer }
     private var calendarController: CalendarSyncController { container.calendarController }
     private var permissions: PermissionsManager { container.permissions }
     private var s: AppStrings { AppStrings(language: container.controller.settings.appLanguage) }
@@ -896,8 +897,25 @@ struct MeetingsView: View {
                     .frame(height: 1)
 
                 detailTabContent(for: meeting)
+
+                let audioDir = meetingController.audioDirectoryURL(for: meeting.id)
+                if meeting.status != .recording && audioPlayer.hasPlayableAudio(for: meeting, in: audioDir) {
+                    Rectangle()
+                        .fill(theme.borderSubtle)
+                        .frame(height: 1)
+
+                    meetingAudioPlayerBar(for: meeting, audioDirectory: audioDir)
+                }
             }
             .padding(detailWidth < 500 ? 12 : 16)
+            .onChange(of: meeting.id) { _, newID in
+                if let loaded = audioPlayer.loadedMeetingID, loaded != newID {
+                    audioPlayer.stop()
+                }
+            }
+            .onDisappear {
+                audioPlayer.stop()
+            }
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "doc.text")
@@ -1139,7 +1157,31 @@ struct MeetingsView: View {
         switch detailTab {
         case .summary:
             ScrollView {
-                if meeting.summaryMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if meetingController.streamingSummaryMeetingID == meeting.id {
+                    if meetingController.streamingSummaryMarkdown.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(s.t("Generating Markdown summary...", "正在生成 Markdown 总结..."))
+                                .font(.system(size: 13))
+                                .foregroundStyle(theme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 6)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            MeetingMarkdownView(
+                                markdown: meetingController.streamingSummaryMarkdown,
+                                theme: theme,
+                                language: container.controller.settings.appLanguage
+                            )
+                            Text(s.t("Streaming summary...", "正在流式生成总结..."))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(theme.textTertiary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } else if meeting.summaryMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(s.t("No summary generated yet.", "尚未生成总结。"))
                         .font(.system(size: 13))
                         .foregroundStyle(theme.textTertiary)
@@ -1159,6 +1201,12 @@ struct MeetingsView: View {
             }
 
         case .transcript:
+            let audioDir = meetingController.audioDirectoryURL(for: meeting.id)
+            let canPlay = meeting.status != .recording && audioPlayer.hasPlayableAudio(for: meeting, in: audioDir)
+            let activePlaybackTime: TimeInterval? = (audioPlayer.loadedMeetingID == meeting.id && (audioPlayer.isPlaying || audioPlayer.currentTime > 0))
+                ? audioPlayer.currentTime
+                : nil
+
             ScrollView {
                 if meeting.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(s.t("No transcript yet.", "暂无转写内容。"))
@@ -1174,6 +1222,15 @@ struct MeetingsView: View {
                         attendees: meeting.attendees,
                         theme: theme,
                         language: container.controller.settings.appLanguage,
+                        currentPlaybackTime: activePlaybackTime,
+                        onSeekAudio: canPlay ? { targetSeconds in
+                            audioPlayer.seek(
+                                to: targetSeconds,
+                                meeting: meeting,
+                                audioDirectory: audioDir,
+                                autoplay: true
+                            )
+                        } : nil,
                         onRenameSpeaker: { speakerKey, newName in
                             meetingController.renameSpeaker(
                                 meetingID: meeting.id,
@@ -1751,6 +1808,77 @@ struct MeetingsView: View {
         panel.nameFieldStringValue = "\(safeTitle).md"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? meeting.exportMarkdown().write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func meetingAudioPlayerBar(for meeting: MeetingRecord, audioDirectory: URL) -> some View {
+        let isLoaded = audioPlayer.loadedMeetingID == meeting.id
+        let isPlaying = isLoaded && audioPlayer.isPlaying
+        let duration = max(1, audioPlayer.duration(for: meeting, in: audioDirectory))
+        let current = isLoaded ? min(audioPlayer.currentTime, duration) : 0
+        let sliderBinding = Binding<Double>(
+            get: { current },
+            set: { newValue in
+                audioPlayer.seek(
+                    to: newValue,
+                    meeting: meeting,
+                    audioDirectory: audioDirectory,
+                    autoplay: false
+                )
+            }
+        )
+
+        return HStack(spacing: 10) {
+            Button {
+                audioPlayer.togglePlayPause(meeting: meeting, audioDirectory: audioDirectory)
+            } label: {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.pillText)
+                    .frame(width: 26, height: 26)
+                    .background(theme.pillBackground, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(isPlaying ? s.t("Pause", "暂停") : s.t("Play", "播放"))
+
+            Text(MeetingRecord.formatDuration(current))
+                .font(.system(size: 11, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.textSecondary)
+
+            Slider(value: sliderBinding, in: 0...duration)
+                .controlSize(.small)
+
+            Text(MeetingRecord.formatDuration(duration))
+                .font(.system(size: 11, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.textTertiary)
+
+            Button {
+                audioPlayer.cyclePlaybackRate()
+            } label: {
+                Text(audioPlayer.formattedRate)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(s.t("Playback speed", "播放倍速"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(theme.borderSubtle, lineWidth: 1)
+        )
     }
 
     private func revealAudioDirectory(for meeting: MeetingRecord) {

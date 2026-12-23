@@ -52,6 +52,16 @@ public protocol MeetingAIService: Sendable {
         apiKey: String
     ) async throws -> String
 
+    func summarizeMeetingStreaming(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate,
+        context: MeetingContextHint?,
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String
+
     func askMeeting(
         title: String,
         transcript: String,
@@ -99,6 +109,29 @@ public extension MeetingAIService {
                 text: cleaned
             ),
         ]
+    }
+
+    func summarizeMeetingStreaming(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate,
+        context: MeetingContextHint?,
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let summary = try await summarizeMeeting(
+            title: title,
+            transcript: transcript,
+            template: template,
+            context: context,
+            modelID: modelID,
+            apiKey: apiKey
+        )
+        if !summary.isEmpty {
+            await onDelta(summary)
+        }
+        return summary
     }
 
     func askMeetingStreaming(
@@ -461,6 +494,55 @@ public struct GeminiMeetingService: MeetingAIService {
         apiKey: String
     ) async throws -> String {
         let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
+        let body = try buildSummarizeBody(
+            title: title,
+            transcript: transcript,
+            template: template,
+            context: context
+        )
+
+        let text = try await client.generateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 180
+        )
+        return TextPostProcessor.clean(text)
+    }
+
+    public func summarizeMeetingStreaming(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate = .general,
+        context: MeetingContextHint? = nil,
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let trimmedKey = try GeminiClient.trimmedAPIKey(apiKey)
+        let body = try buildSummarizeBody(
+            title: title,
+            transcript: transcript,
+            template: template,
+            context: context
+        )
+
+        let text = try await client.streamGenerateContent(
+            modelID: modelID,
+            body: body,
+            apiKey: trimmedKey,
+            timeout: 180,
+            onDelta: onDelta
+        )
+        return TextPostProcessor.clean(text)
+    }
+
+    private func buildSummarizeBody(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate,
+        context: MeetingContextHint?
+    ) throws -> [String: Any] {
         let cleanTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTranscript.isEmpty else {
             throw TranscriptionError.emptyTranscript
@@ -490,7 +572,7 @@ public struct GeminiMeetingService: MeetingAIService {
         }
         userParts.append("Transcript:\n\(cleanTranscript)")
 
-        let body: [String: Any] = [
+        return [
             "systemInstruction": [
                 "parts": [["text": systemPrompt]],
             ],
@@ -505,14 +587,6 @@ public struct GeminiMeetingService: MeetingAIService {
                 "temperature": 0.2,
             ],
         ]
-
-        let text = try await client.generateContent(
-            modelID: modelID,
-            body: body,
-            apiKey: trimmedKey,
-            timeout: 180
-        )
-        return TextPostProcessor.clean(text)
     }
 
     public func askMeeting(

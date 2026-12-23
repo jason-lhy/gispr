@@ -13,6 +13,7 @@ final class AppContainer {
     let recorder = MicrophoneAudioRecorder()
     let controller: DictationSessionController
     let meetingController: MeetingSessionController
+    let meetingAudioPlayer = MeetingAudioPlayer()
     let calendarController: CalendarSyncController
     let reminderWindowController: MeetingReminderWindowController
     let hotkeyMonitor: GlobalHotkeyMonitor
@@ -180,6 +181,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         container.recorder.prewarmIfAuthorized()
+
+        if container.controller.settings.meetingAudioRetentionDays > 0 {
+            _ = container.meetingController.cleanupExpiredAudio()
+        }
 
         if container.controller.settings.calendarSyncEnabled && container.permissions.calendarAuthorized {
             Task { @MainActor [weak self] in

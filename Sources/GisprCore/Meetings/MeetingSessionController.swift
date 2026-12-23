@@ -26,6 +26,8 @@ public final class MeetingSessionController {
     public private(set) var pendingAskMeetingID: UUID?
     public private(set) var pendingAskQuestion: String?
     public private(set) var streamingAskAnswer: String = ""
+    public private(set) var streamingSummaryMeetingID: UUID?
+    public private(set) var streamingSummaryMarkdown: String = ""
     public private(set) var activeCalendarEventID: String?
 
     private let capture: MeetingAudioCaptureProtocol
@@ -244,27 +246,162 @@ public final class MeetingSessionController {
 
         let currentSettings = settingsProvider()
         let resolvedTemplate = template ?? record.summaryTemplate
-        let resolvedSummaryModelID = currentSettings.resolvedMeetingSummaryModelID
-        let contextHint = Self.contextHint(for: record, settings: currentSettings)
-        state = .processing(meetingID: meetingID, stage: .summarizing)
         do {
-            let summary = try await aiService.summarizeMeeting(
-                title: record.title,
-                transcript: record.transcript,
+            let (summary, modelID) = try await generateSummaryStreaming(
+                for: record,
                 template: resolvedTemplate,
-                context: contextHint,
-                modelID: resolvedSummaryModelID,
+                settings: currentSettings,
                 apiKey: apiKey
             )
             record.summaryTemplate = resolvedTemplate
             record.summaryMarkdown = summary
-            record.summaryModelID = resolvedSummaryModelID
+            record.summaryModelID = modelID
             record.status = .completed
             saveRecord(record)
             state = .idle
         } catch {
             markFailed(meetingID: meetingID, message: error.localizedDescription)
         }
+    }
+
+    private func generateSummaryStreaming(
+        for record: MeetingRecord,
+        template: MeetingSummaryTemplate,
+        settings: AppSettings,
+        apiKey: String
+    ) async throws -> (summary: String, modelID: String) {
+        let resolvedSummaryModelID = settings.resolvedMeetingSummaryModelID
+        let contextHint = Self.contextHint(for: record, settings: settings)
+        let meetingID = record.id
+
+        state = .processing(meetingID: meetingID, stage: .summarizing)
+        streamingSummaryMeetingID = meetingID
+        streamingSummaryMarkdown = ""
+        defer {
+            streamingSummaryMeetingID = nil
+            streamingSummaryMarkdown = ""
+        }
+
+        let summary = try await aiService.summarizeMeetingStreaming(
+            title: record.title,
+            transcript: record.transcript,
+            template: template,
+            context: contextHint,
+            modelID: resolvedSummaryModelID,
+            apiKey: apiKey
+        ) { [weak self] delta in
+            await MainActor.run {
+                guard let self, self.streamingSummaryMeetingID == meetingID else { return }
+                self.streamingSummaryMarkdown.append(delta)
+            }
+        }
+        return (summary, resolvedSummaryModelID)
+    }
+
+    private func archiveCompletedAudioIfNeeded(for record: inout MeetingRecord, settings: AppSettings) {
+        guard settings.compressMeetingAudioAfterTranscription,
+              record.archivedAudioFileName == nil,
+              !record.chunks.isEmpty else {
+            return
+        }
+
+        let audioDir = store.audioDirectory(for: record.id)
+        let fm = FileManager.default
+        let mixedWAVs = record.chunks
+            .map { audioDir.appendingPathComponent($0.fileName) }
+            .filter { fm.fileExists(atPath: $0.path) }
+        guard !mixedWAVs.isEmpty else { return }
+
+        guard let exported = try? audioExporter.exportTrack(
+            wavFiles: mixedWAVs,
+            outputDirectory: audioDir,
+            baseName: "meeting"
+        ), exported.mimeType == "audio/mp4" else {
+            return
+        }
+
+        guard let attrs = try? fm.attributesOfItem(atPath: exported.url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value,
+              size > 0 else {
+            return
+        }
+
+        record.archivedAudioFileName = exported.url.lastPathComponent
+        var filesToRemove = Set<URL>()
+        for chunk in record.chunks {
+            filesToRemove.insert(audioDir.appendingPathComponent(chunk.fileName))
+            if let micName = chunk.micFileName {
+                filesToRemove.insert(audioDir.appendingPathComponent(micName))
+            }
+            if let sysName = chunk.systemFileName {
+                filesToRemove.insert(audioDir.appendingPathComponent(sysName))
+            }
+        }
+        for fileURL in filesToRemove where fileURL != exported.url {
+            try? fm.removeItem(at: fileURL)
+        }
+    }
+
+    public func totalAudioStorageBytes() -> Int64 {
+        var total: Int64 = 0
+        for meeting in meetings {
+            total += Self.directoryByteSize(store.audioDirectory(for: meeting.id))
+        }
+        return total
+    }
+
+    @discardableResult
+    public func cleanupExpiredAudio(
+        retentionDays: Int? = nil,
+        now: Date = Date()
+    ) -> (cleanedMeetings: Int, freedBytes: Int64) {
+        let days = retentionDays ?? settingsProvider().meetingAudioRetentionDays
+        guard days > 0 else { return (0, 0) }
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        let fm = FileManager.default
+
+        var cleanedCount = 0
+        var freedBytes: Int64 = 0
+
+        for var record in meetings {
+            guard record.status == .completed,
+                  record.createdAt < cutoff else {
+                continue
+            }
+            let dir = store.audioDirectory(for: record.id)
+            guard fm.fileExists(atPath: dir.path) else { continue }
+            let size = Self.directoryByteSize(dir)
+            try? fm.removeItem(at: dir)
+            record.archivedAudioFileName = nil
+            record.chunks = []
+            saveRecord(record)
+            cleanedCount += 1
+            freedBytes += size
+        }
+
+        return (cleanedCount, freedBytes)
+    }
+
+    private static func directoryByteSize(_ directory: URL) -> Int64 {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path),
+              let enumerator = fm.enumerator(
+                  at: directory,
+                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true,
+                  let size = values.fileSize else {
+                continue
+            }
+            total += Int64(size)
+        }
+        return total
     }
 
     public func askMeeting(meetingID: UUID, question: String) async {
@@ -444,6 +581,7 @@ public final class MeetingSessionController {
         let fullTranscript = transcriptSections.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         record.transcript = fullTranscript
         record.transcriptModelID = usedModelID
+        archiveCompletedAudioIfNeeded(for: &record, settings: currentSettings)
 
         guard !fullTranscript.isEmpty else {
             record.summaryMarkdown = ""
@@ -465,20 +603,15 @@ public final class MeetingSessionController {
             return
         }
 
-        let resolvedSummaryModelID = currentSettings.resolvedMeetingSummaryModelID
-        let contextHint = Self.contextHint(for: record, settings: currentSettings)
-        state = .processing(meetingID: record.id, stage: .summarizing)
         do {
-            let summary = try await aiService.summarizeMeeting(
-                title: record.title,
-                transcript: fullTranscript,
+            let (summary, modelID) = try await generateSummaryStreaming(
+                for: record,
                 template: record.summaryTemplate,
-                context: contextHint,
-                modelID: resolvedSummaryModelID,
+                settings: currentSettings,
                 apiKey: apiKey
             )
             record.summaryMarkdown = summary
-            record.summaryModelID = resolvedSummaryModelID
+            record.summaryModelID = modelID
             record.status = .completed
             saveRecord(record)
             state = .idle
@@ -852,6 +985,7 @@ public final class MeetingSessionController {
         record.transcriptSegments = mergedSegments
         record.transcript = fullTranscript
         record.transcriptModelID = routed.value.modelID
+        archiveCompletedAudioIfNeeded(for: &record, settings: settings)
 
         guard !fullTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             record.summaryMarkdown = ""
@@ -873,20 +1007,15 @@ public final class MeetingSessionController {
             return
         }
 
-        let resolvedSummaryModelID = settings.resolvedMeetingSummaryModelID
-        let contextHint = Self.contextHint(for: record, settings: settings)
-        state = .processing(meetingID: record.id, stage: .summarizing)
         do {
-            let summary = try await aiService.summarizeMeeting(
-                title: record.title,
-                transcript: fullTranscript,
+            let (summary, modelID) = try await generateSummaryStreaming(
+                for: record,
                 template: record.summaryTemplate,
-                context: contextHint,
-                modelID: resolvedSummaryModelID,
+                settings: settings,
                 apiKey: apiKey
             )
             record.summaryMarkdown = summary
-            record.summaryModelID = resolvedSummaryModelID
+            record.summaryModelID = modelID
             record.status = .completed
             saveRecord(record)
             state = .idle

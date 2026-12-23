@@ -330,6 +330,8 @@ struct MeetingTranscriptView: View {
     var attendees: [CalendarAttendee] = []
     let theme: GisprTheme
     var language: AppLanguage = .english
+    var currentPlaybackTime: TimeInterval? = nil
+    var onSeekAudio: ((TimeInterval) -> Void)? = nil
     var onRenameSpeaker: ((String, String) -> Void)? = nil
 
     @State private var selectedSpeakerFilter: String?
@@ -341,6 +343,8 @@ struct MeetingTranscriptView: View {
         let speakerKey: String?
         let source: MeetingSpeakerSource?
         let timestamp: String?
+        let startSeconds: TimeInterval?
+        let endSeconds: TimeInterval?
         let body: String
     }
 
@@ -352,12 +356,13 @@ struct MeetingTranscriptView: View {
             allTurns.filter { $0.speakerKey == filter }
         } ?? allTurns
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if speakerOrder.count >= 2 {
                 speakerFilterBar(speakerOrder: speakerOrder, strings: s)
             }
 
             ForEach(visibleTurns) { turn in
+                let isActiveTurn = isTurnActive(turn, in: allTurns)
                 VStack(alignment: .leading, spacing: 5) {
                     if turn.speakerKey != nil || turn.timestamp != nil {
                         HStack(spacing: 8) {
@@ -377,10 +382,33 @@ struct MeetingTranscriptView: View {
                                 )
                             }
                             if let timestamp = turn.timestamp {
-                                Text("[\(timestamp)]")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.textTertiary)
+                                if let onSeekAudio, let startSeconds = turn.startSeconds {
+                                    Button {
+                                        onSeekAudio(startSeconds)
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "play.fill")
+                                                .font(.system(size: 7.5))
+                                            Text("[\(timestamp)]")
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .monospacedDigit()
+                                        }
+                                        .foregroundStyle(isActiveTurn ? GisprTheme.accent : theme.textTertiary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            Capsule()
+                                                .fill(isActiveTurn ? GisprTheme.accent.opacity(0.14) : theme.surfaceSubtle)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(s.t("Jump to \(timestamp)", "跳转到 \(timestamp)"))
+                                } else {
+                                    Text("[\(timestamp)]")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .monospacedDigit()
+                                        .foregroundStyle(theme.textTertiary)
+                                }
                             }
                         }
                     }
@@ -392,7 +420,13 @@ struct MeetingTranscriptView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.horizontal, isActiveTurn ? 8 : 0)
+                .padding(.vertical, isActiveTurn ? 6 : 0)
                 .padding(.bottom, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(isActiveTurn ? theme.selection.opacity(0.55) : .clear)
+                )
 
                 if turn.id != visibleTurns.last?.id {
                     Rectangle()
@@ -402,6 +436,18 @@ struct MeetingTranscriptView: View {
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
+    }
+
+    private func isTurnActive(_ turn: Turn, in allTurns: [Turn]) -> Bool {
+        guard let playback = currentPlaybackTime, let start = turn.startSeconds else { return false }
+        let nextStart: TimeInterval? = {
+            guard let idx = allTurns.firstIndex(where: { $0.id == turn.id }), idx + 1 < allTurns.count else {
+                return nil
+            }
+            return allTurns[idx + 1].startSeconds
+        }()
+        let upper = turn.endSeconds.map { max($0, start) } ?? nextStart ?? (start + 30)
+        return playback >= start && playback < max(upper, start + 0.5)
     }
 
     private func speakerFilterBar(speakerOrder: [String], strings s: AppStrings) -> some View {
@@ -665,11 +711,21 @@ struct MeetingTranscriptView: View {
                     speakerKey: segment.speakerKey,
                     source: segment.source,
                     timestamp: MeetingRecord.formatDuration(segment.startSeconds),
+                    startSeconds: segment.startSeconds,
+                    endSeconds: segment.endSeconds,
                     body: segment.text
                 )
             }
         }
         return parseTurns(transcript)
+    }
+
+    private func parseTimestampSeconds(_ raw: String?) -> TimeInterval? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ":").compactMap { Double($0) }
+        if parts.count == 2 { return parts[0] * 60 + parts[1] }
+        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+        return nil
     }
 
     private func parseTurns(_ raw: String) -> [Turn] {
@@ -695,6 +751,7 @@ struct MeetingTranscriptView: View {
 
             guard !content.isEmpty else { continue }
 
+            let parsedSeconds = parseTimestampSeconds(activeTimestamp)
             if let colonRange = content.range(of: ":") ?? content.range(of: "："),
                content.distance(from: content.startIndex, to: colonRange.lowerBound) <= 28 {
                 let candidateSpeaker = String(content[..<colonRange.lowerBound]).trimmingCharacters(in: .whitespaces)
@@ -716,6 +773,8 @@ struct MeetingTranscriptView: View {
                             speakerKey: candidateSpeaker,
                             source: source,
                             timestamp: activeTimestamp,
+                            startSeconds: parsedSeconds,
+                            endSeconds: nil,
                             body: body
                         )
                     )
@@ -724,7 +783,17 @@ struct MeetingTranscriptView: View {
                 }
             }
 
-            turns.append(Turn(id: nextID, speakerKey: nil, source: nil, timestamp: activeTimestamp, body: content))
+            turns.append(
+                Turn(
+                    id: nextID,
+                    speakerKey: nil,
+                    source: nil,
+                    timestamp: activeTimestamp,
+                    startSeconds: parsedSeconds,
+                    endSeconds: nil,
+                    body: content
+                )
+            )
             nextID += 1
         }
 

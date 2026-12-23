@@ -542,6 +542,215 @@ struct DualTrackControllerTests {
         #expect(record.transcript.contains("Speaker 1: Remote voice A."))
         #expect(record.transcript.contains("Speaker 2: Remote voice B."))
     }
+
+    @Test func streamingSummaryEmitsDeltasAndClearsStateOnInitialAndRegenerate() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-sum-stream-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let chunks = [
+            MeetingChunk(
+                index: 0,
+                fileName: "chunk-000.wav",
+                micFileName: "chunk-000-mic.wav",
+                systemFileName: "chunk-000-sys.wav",
+                startOffsetSeconds: 0,
+                durationSeconds: 10
+            ),
+        ]
+        let ai = StreamingSummaryFakeAI(chunks: ["### Summary\n", "Streamed bullet."])
+        let controller = MeetingSessionController(
+            capture: FakeDualTrackCapture(chunks: chunks, micLoud: true, sysLoud: false),
+            aiService: ai,
+            audioExporter: WAVConcatMeetingAudioExporter(),
+            apiKeyReader: DualTestKeyReader(key: "key-123"),
+            settingsProvider: { AppSettings(meetingEngineMode: .geminiOnly) },
+            store: store
+        )
+
+        var seenInitialPartial = ""
+        ai.onBeforeFinishStream = {
+            await MainActor.run {
+                seenInitialPartial = controller.streamingSummaryMarkdown
+            }
+        }
+
+        await controller.startMeeting(title: "Stream Summary")
+        await controller.stopAndProcessMeeting()
+
+        #expect(seenInitialPartial == "### Summary\nStreamed bullet.")
+        #expect(controller.streamingSummaryMeetingID == nil)
+        #expect(controller.streamingSummaryMarkdown.isEmpty)
+        let recordID = controller.meetings.first!.id
+        #expect(controller.meetings.first!.summaryMarkdown == "### Summary\nStreamed bullet.")
+
+        ai.chunks = ["### Summary\n", "Regenerated live."]
+        var seenRegenPartial = ""
+        ai.onBeforeFinishStream = {
+            await MainActor.run {
+                seenRegenPartial = controller.streamingSummaryMarkdown
+            }
+        }
+        await controller.regenerateSummary(meetingID: recordID)
+        #expect(seenRegenPartial == "### Summary\nRegenerated live.")
+        #expect(controller.streamingSummaryMeetingID == nil)
+        #expect(controller.meetings.first!.summaryMarkdown == "### Summary\nRegenerated live.")
+    }
+
+    @Test func archivalCompressionReplacesRawWAVChunksWithM4A() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-archive-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let chunks = [
+            MeetingChunk(
+                index: 0,
+                fileName: "chunk-000.wav",
+                micFileName: "chunk-000-mic.wav",
+                systemFileName: "chunk-000-sys.wav",
+                startOffsetSeconds: 0,
+                durationSeconds: 3
+            ),
+        ]
+        let ai = FakeDualTrackAI(
+            micSegments: [MeetingTranscriptSegment(startSeconds: 0, endSeconds: 1, speakerKey: "Me", source: .me, text: "Archive check.")],
+            sysSegments: []
+        )
+        let controller = MeetingSessionController(
+            capture: LoudLongDualTrackCapture(chunks: chunks, durationSeconds: 3),
+            aiService: ai,
+            audioExporter: AVFoundationMeetingAudioExporter(),
+            apiKeyReader: DualTestKeyReader(key: "key-123"),
+            settingsProvider: { AppSettings(meetingEngineMode: .geminiOnly, compressMeetingAudioAfterTranscription: true) },
+            store: store
+        )
+
+        await controller.startMeeting(title: "Compress Test")
+        let audioDir = store.audioDirectory(for: controller.meetings.first!.id)
+        let rawSizeBefore = try FileManager.default.contentsOfDirectory(at: audioDir, includingPropertiesForKeys: [.fileSizeKey])
+            .reduce(Int64(0)) { sum, url in
+                sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+
+        await controller.stopAndProcessMeeting()
+
+        let record = controller.meetings.first!
+        #expect(record.archivedAudioFileName == "meeting.m4a")
+        #expect(FileManager.default.fileExists(atPath: audioDir.appendingPathComponent("meeting.m4a").path))
+        #expect(!FileManager.default.fileExists(atPath: audioDir.appendingPathComponent("chunk-000.wav").path))
+        #expect(!FileManager.default.fileExists(atPath: audioDir.appendingPathComponent("chunk-000-mic.wav").path))
+        #expect(!FileManager.default.fileExists(atPath: audioDir.appendingPathComponent("chunk-000-sys.wav").path))
+        let archivedSize = controller.totalAudioStorageBytes()
+        #expect(archivedSize > 0)
+        #expect(archivedSize < rawSizeBefore / 4)
+    }
+
+    @Test func keepRawWAVWhenCompressionDisabled() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-keepwav-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let chunks = [
+            MeetingChunk(
+                index: 0,
+                fileName: "chunk-000.wav",
+                micFileName: "chunk-000-mic.wav",
+                systemFileName: "chunk-000-sys.wav",
+                startOffsetSeconds: 0,
+                durationSeconds: 1
+            ),
+        ]
+        let ai = FakeDualTrackAI(
+            micSegments: [MeetingTranscriptSegment(startSeconds: 0, endSeconds: 1, speakerKey: "Me", source: .me, text: "Keep raw.")],
+            sysSegments: []
+        )
+        let controller = MeetingSessionController(
+            capture: LoudLongDualTrackCapture(chunks: chunks, durationSeconds: 1),
+            aiService: ai,
+            audioExporter: AVFoundationMeetingAudioExporter(),
+            apiKeyReader: DualTestKeyReader(key: "key-123"),
+            settingsProvider: { AppSettings(meetingEngineMode: .geminiOnly, compressMeetingAudioAfterTranscription: false) },
+            store: store
+        )
+
+        await controller.startMeeting(title: "Keep WAV")
+        await controller.stopAndProcessMeeting()
+
+        let record = controller.meetings.first!
+        let audioDir = store.audioDirectory(for: record.id)
+        #expect(record.archivedAudioFileName == nil)
+        #expect(FileManager.default.fileExists(atPath: audioDir.appendingPathComponent("chunk-000.wav").path))
+        #expect(FileManager.default.fileExists(atPath: audioDir.appendingPathComponent("chunk-000-mic.wav").path))
+    }
+
+    @Test func retentionCleanupDeletesExpiredAudioAndPreservesNotes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-retain-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let now = Date()
+        let oldMeeting = MeetingRecord(
+            title: "Old Meeting",
+            createdAt: now.addingTimeInterval(-45 * 86_400),
+            chunks: [MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 10)],
+            archivedAudioFileName: "meeting.m4a",
+            transcript: "Preserved old transcript.",
+            summaryMarkdown: "### Summary\nPreserved old summary.",
+            status: .completed
+        )
+        let recentMeeting = MeetingRecord(
+            title: "Recent Meeting",
+            createdAt: now.addingTimeInterval(-2 * 86_400),
+            chunks: [MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 10)],
+            archivedAudioFileName: "meeting.m4a",
+            transcript: "Recent transcript.",
+            summaryMarkdown: "### Summary\nRecent summary.",
+            status: .completed
+        )
+        _ = try store.upsert(oldMeeting)
+        _ = try store.upsert(recentMeeting)
+
+        let oldDir = store.audioDirectory(for: oldMeeting.id)
+        let recentDir = store.audioDirectory(for: recentMeeting.id)
+        try FileManager.default.createDirectory(at: oldDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: recentDir, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 4096).write(to: oldDir.appendingPathComponent("meeting.m4a"))
+        try Data(repeating: 2, count: 4096).write(to: recentDir.appendingPathComponent("meeting.m4a"))
+
+        let controller = MeetingSessionController(
+            capture: FakeDualTrackCapture(chunks: [], micLoud: false, sysLoud: false),
+            aiService: FakeDualTrackAI(micSegments: [], sysSegments: []),
+            apiKeyReader: DualTestKeyReader(key: ""),
+            settingsProvider: { AppSettings(meetingAudioRetentionDays: 30) },
+            store: store
+        )
+
+        #expect(controller.totalAudioStorageBytes() == 8192)
+        let result = controller.cleanupExpiredAudio(now: now)
+        #expect(result.cleanedMeetings == 1)
+        #expect(result.freedBytes == 4096)
+        #expect(!FileManager.default.fileExists(atPath: oldDir.path))
+        #expect(FileManager.default.fileExists(atPath: recentDir.path))
+
+        let updatedOld = controller.meetings.first { $0.id == oldMeeting.id }!
+        #expect(updatedOld.archivedAudioFileName == nil)
+        #expect(updatedOld.chunks.isEmpty)
+        #expect(updatedOld.transcript == "Preserved old transcript.")
+        #expect(updatedOld.summaryMarkdown == "### Summary\nPreserved old summary.")
+    }
+
+    @Test func legacySettingsDecodeArchivalDefaults() throws {
+        let json = """
+        {
+          "engineMode": "geminiOnly",
+          "modelPreset": "transcribeSmart",
+          "customModelID": ""
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        #expect(decoded.compressMeetingAudioAfterTranscription == true)
+        #expect(decoded.meetingAudioRetentionDays == 0)
+    }
 }
 
 private final class FakeDualTrackCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
@@ -773,4 +982,98 @@ private final class FakeLocalSpeakerDiarizer: LocalSpeakerDiarizer, @unchecked S
         callCount += 1
         return spans
     }
+}
+
+private final class StreamingSummaryFakeAI: MeetingAIService, @unchecked Sendable {
+    var chunks: [String]
+    var onBeforeFinishStream: (@Sendable () async -> Void)?
+
+    init(chunks: [String]) {
+        self.chunks = chunks
+    }
+
+    func transcribeChunk(fileURL: URL, modelID: String, customVocabulary: [String], apiKey: String) async throws -> String { "" }
+
+    func transcribeTrackSegments(
+        fileURL: URL,
+        mimeType: String,
+        modelID: String,
+        hint: MeetingTrackTranscriptionHint,
+        apiKey: String
+    ) async throws -> [MeetingTranscriptSegment] {
+        [MeetingTranscriptSegment(startSeconds: 0, endSeconds: 2, speakerKey: "Me", source: .me, text: "Hello.")]
+    }
+
+    func summarizeMeeting(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate,
+        context: MeetingContextHint?,
+        modelID: String,
+        apiKey: String
+    ) async throws -> String {
+        chunks.joined()
+    }
+
+    func summarizeMeetingStreaming(
+        title: String,
+        transcript: String,
+        template: MeetingSummaryTemplate,
+        context: MeetingContextHint?,
+        modelID: String,
+        apiKey: String,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        var accumulated = ""
+        for chunk in chunks {
+            accumulated.append(chunk)
+            await onDelta(chunk)
+        }
+        if let onBeforeFinishStream {
+            await onBeforeFinishStream()
+        }
+        return accumulated
+    }
+
+    func askMeeting(
+        title: String,
+        transcript: String,
+        question: String,
+        history: [MeetingQAEntry],
+        modelID: String,
+        apiKey: String
+    ) async throws -> String { "Answer" }
+}
+
+private final class LoudLongDualTrackCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
+    let chunks: [MeetingChunk]
+    let durationSeconds: Int
+
+    init(chunks: [MeetingChunk], durationSeconds: Int) {
+        self.chunks = chunks
+        self.durationSeconds = durationSeconds
+    }
+
+    func startCapture(
+        outputDirectory: URL,
+        captureSystemAudio: Bool,
+        preferredDeviceUID: String?,
+        onLevels: @escaping @Sendable (Float, Float) -> Void
+    ) async throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let samples = (0..<(durationSeconds * 16_000)).map { Int16(sin(Double($0) * 0.1) * 10_000) }
+        let wav = WAVEncoder.encodePCM16Mono(samples: samples, sampleRate: 16_000)
+        for chunk in chunks {
+            try wav.write(to: outputDirectory.appendingPathComponent(chunk.fileName))
+            if let micName = chunk.micFileName {
+                try wav.write(to: outputDirectory.appendingPathComponent(micName))
+            }
+            if let sysName = chunk.systemFileName {
+                try wav.write(to: outputDirectory.appendingPathComponent(sysName))
+            }
+        }
+    }
+
+    func stopCapture() async throws -> [MeetingChunk] { chunks }
+    func cancelCapture() async {}
 }

@@ -191,6 +191,7 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
     public var microphoneName: String
     public var summaryTemplate: MeetingSummaryTemplate
     public var chunks: [MeetingChunk]
+    public var archivedAudioFileName: String?
     public var transcript: String
     public var transcriptSegments: [MeetingTranscriptSegment]
     public var speakerNames: [String: String]
@@ -216,6 +217,7 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         microphoneName: String = "",
         summaryTemplate: MeetingSummaryTemplate = .general,
         chunks: [MeetingChunk] = [],
+        archivedAudioFileName: String? = nil,
         transcript: String = "",
         transcriptSegments: [MeetingTranscriptSegment] = [],
         speakerNames: [String: String] = [:],
@@ -240,6 +242,7 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.microphoneName = microphoneName
         self.summaryTemplate = summaryTemplate
         self.chunks = chunks
+        self.archivedAudioFileName = archivedAudioFileName
         self.transcript = transcript
         self.transcriptSegments = transcriptSegments
         self.speakerNames = speakerNames
@@ -266,6 +269,7 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         case microphoneName
         case summaryTemplate
         case chunks
+        case archivedAudioFileName
         case transcript
         case transcriptSegments
         case speakerNames
@@ -293,6 +297,7 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.microphoneName = try container.decodeIfPresent(String.self, forKey: .microphoneName) ?? ""
         self.summaryTemplate = try container.decodeIfPresent(MeetingSummaryTemplate.self, forKey: .summaryTemplate) ?? .general
         self.chunks = try container.decodeIfPresent([MeetingChunk].self, forKey: .chunks) ?? []
+        self.archivedAudioFileName = try container.decodeIfPresent(String.self, forKey: .archivedAudioFileName)
         self.transcript = try container.decodeIfPresent(String.self, forKey: .transcript) ?? ""
         self.transcriptSegments = try container.decodeIfPresent([MeetingTranscriptSegment].self, forKey: .transcriptSegments) ?? []
         self.speakerNames = try container.decodeIfPresent([String: String].self, forKey: .speakerNames) ?? [:]

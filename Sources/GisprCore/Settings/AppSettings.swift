@@ -63,6 +63,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var skipAllDayAndDeclinedEvents: Bool
     public var autoSelectTemplateFromEvent: Bool
     public var injectCalendarContextIntoAI: Bool
+    public var compressMeetingAudioAfterTranscription: Bool
+    public var meetingAudioRetentionDays: Int
     public var maxHistoryEntries: Int
 
     public init(
@@ -95,6 +97,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         skipAllDayAndDeclinedEvents: Bool = true,
         autoSelectTemplateFromEvent: Bool = true,
         injectCalendarContextIntoAI: Bool = true,
+        compressMeetingAudioAfterTranscription: Bool = true,
+        meetingAudioRetentionDays: Int = 0,
         maxHistoryEntries: Int = 50
     ) {
         self.appLanguage = appLanguage
@@ -126,6 +130,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.skipAllDayAndDeclinedEvents = skipAllDayAndDeclinedEvents
         self.autoSelectTemplateFromEvent = autoSelectTemplateFromEvent
         self.injectCalendarContextIntoAI = injectCalendarContextIntoAI
+        self.compressMeetingAudioAfterTranscription = compressMeetingAudioAfterTranscription
+        self.meetingAudioRetentionDays = max(0, meetingAudioRetentionDays)
         self.maxHistoryEntries = maxHistoryEntries
     }
 
@@ -160,6 +166,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case skipAllDayAndDeclinedEvents
         case autoSelectTemplateFromEvent
         case injectCalendarContextIntoAI
+        case compressMeetingAudioAfterTranscription
+        case meetingAudioRetentionDays
         case maxHistoryEntries
     }
 
@@ -203,6 +211,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.skipAllDayAndDeclinedEvents = try container.decodeIfPresent(Bool.self, forKey: .skipAllDayAndDeclinedEvents) ?? true
         self.autoSelectTemplateFromEvent = try container.decodeIfPresent(Bool.self, forKey: .autoSelectTemplateFromEvent) ?? true
         self.injectCalendarContextIntoAI = try container.decodeIfPresent(Bool.self, forKey: .injectCalendarContextIntoAI) ?? true
+        self.compressMeetingAudioAfterTranscription = try container.decodeIfPresent(Bool.self, forKey: .compressMeetingAudioAfterTranscription) ?? true
+        self.meetingAudioRetentionDays = max(0, try container.decodeIfPresent(Int.self, forKey: .meetingAudioRetentionDays) ?? 0)
         self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
     }
 
@@ -237,6 +247,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(skipAllDayAndDeclinedEvents, forKey: .skipAllDayAndDeclinedEvents)
         try container.encode(autoSelectTemplateFromEvent, forKey: .autoSelectTemplateFromEvent)
         try container.encode(injectCalendarContextIntoAI, forKey: .injectCalendarContextIntoAI)
+        try container.encode(compressMeetingAudioAfterTranscription, forKey: .compressMeetingAudioAfterTranscription)
+        try container.encode(max(0, meetingAudioRetentionDays), forKey: .meetingAudioRetentionDays)
         try container.encode(maxHistoryEntries, forKey: .maxHistoryEntries)
     }
 

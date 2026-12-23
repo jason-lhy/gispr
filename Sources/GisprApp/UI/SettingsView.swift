@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var customModelDraft = ""
     @State private var meetingCustomModelDraft = ""
     @State private var meetingSummaryCustomModelDraft = ""
+    @State private var storageCleanupStatus: String?
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
     private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
@@ -402,6 +403,75 @@ struct SettingsView: View {
                     ))
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.textSecondary)
+                }
+
+                sectionDivider
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(s.t("Meeting storage", "会议音频存储"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+
+                    Toggle(
+                        s.t(
+                            "Compress meeting audio to M4A after transcription (~95% smaller)",
+                            "转写完成后自动压缩会议音频为 M4A（节省约 95% 空间）"
+                        ),
+                        isOn: compressMeetingAudioBinding
+                    )
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                    Picker(s.t("Auto-delete old meeting audio", "自动清理旧会议音频"), selection: meetingAudioRetentionBinding) {
+                        Text(s.t("Keep forever", "永久保留")).tag(0)
+                        Text(s.t("After 7 days", "7 天后")).tag(7)
+                        Text(s.t("After 30 days", "30 天后")).tag(30)
+                        Text(s.t("After 90 days", "90 天后")).tag(90)
+                    }
+                    .font(.system(size: 13))
+
+                    HStack(spacing: 8) {
+                        Text(s.t(
+                            "Disk usage: \(formattedBytes(container.meetingController.totalAudioStorageBytes()))",
+                            "当前占用：\(formattedBytes(container.meetingController.totalAudioStorageBytes()))"
+                        ))
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textSecondary)
+
+                        if let storageCleanupStatus {
+                            Text("· \(storageCleanupStatus)")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.localBadgeText)
+                        }
+
+                        Spacer()
+
+                        if controller.settings.meetingAudioRetentionDays > 0 {
+                            Button(s.t("Clean up now", "立即清理")) {
+                                let result = container.meetingController.cleanupExpiredAudio()
+                                if result.cleanedMeetings > 0 {
+                                    storageCleanupStatus = s.t(
+                                        "Freed \(formattedBytes(result.freedBytes))",
+                                        "已释放 \(formattedBytes(result.freedBytes))"
+                                    )
+                                } else {
+                                    storageCleanupStatus = s.t("No expired audio", "无过期音频")
+                                }
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            )
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
             }
         }
@@ -1026,6 +1096,12 @@ struct SettingsView: View {
     private var skipAllDayAndDeclinedBinding: Binding<Bool> { settingBinding(\.skipAllDayAndDeclinedEvents) }
     private var autoSelectTemplateBinding: Binding<Bool> { settingBinding(\.autoSelectTemplateFromEvent) }
     private var injectCalendarContextBinding: Binding<Bool> { settingBinding(\.injectCalendarContextIntoAI) }
+    private var compressMeetingAudioBinding: Binding<Bool> { settingBinding(\.compressMeetingAudioAfterTranscription) }
+    private var meetingAudioRetentionBinding: Binding<Int> { settingBinding(\.meetingAudioRetentionDays) }
+
+    private func formattedBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
+    }
 
     private func calendarToggleBinding(for calendarID: String) -> Binding<Bool> {
         Binding(
