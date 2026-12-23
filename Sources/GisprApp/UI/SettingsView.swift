@@ -10,6 +10,7 @@ struct SettingsView: View {
     private var launchAtLogin: LaunchAtLoginManager { container.launchAtLogin }
     private var localModels: LocalModelManager { container.localModels }
     private var audioDevices: AudioInputDeviceManager { container.audioDevices }
+    private var calendarController: CalendarSyncController { container.calendarController }
     private var keychain: KeychainStore { container.keychain }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -35,6 +36,7 @@ struct SettingsView: View {
                 shortcutsAndBehaviorSection
                 geminiSection
                 meetingsSection
+                calendarSection
                 localModelSection
                 permissionsSection
             }
@@ -54,6 +56,9 @@ struct SettingsView: View {
             launchAtLogin.refresh()
             localModels.refreshDownloadedModels()
             audioDevices.refresh()
+            if permissions.calendarAuthorized && controller.settings.calendarSyncEnabled {
+                Task { await calendarController.refresh() }
+            }
         }
         .onChange(of: keychain.cachedKeychainKey) { _, newValue in
             if apiKeyDraft.isEmpty, let newValue {
@@ -382,6 +387,91 @@ struct SettingsView: View {
         }
     }
 
+    private var calendarSection: some View {
+        settingsCard(title: s.t("Calendar & Meeting Reminders", "日历与会议提醒")) {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(s.t("Sync calendars and show meeting reminders", "同步日历并显示会前提醒"), isOn: calendarSyncEnabledBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Text(s.t(
+                    "Uses macOS EventKit. Add Google Calendar under System Settings > Internet Accounts for zero-OAuth sync.",
+                    "基于 macOS EventKit。在「系统设置 > 互联网账户」中添加 Google 账号即可零配置同步 Google Calendar。"
+                ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textSecondary)
+
+                if !permissions.calendarAuthorized {
+                    HStack(spacing: 8) {
+                        Button(s.t("Grant Calendar Access", "授权访问日历")) {
+                            Task {
+                                let granted = await permissions.requestCalendarPermission()
+                                if granted {
+                                    await calendarController.refresh()
+                                }
+                            }
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.pillText)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
+                        .buttonStyle(.plain)
+
+                        Spacer()
+                    }
+                } else if !calendarController.calendars.isEmpty {
+                    sectionDivider
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(s.t("Calendars", "选择日历"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.textSecondary)
+
+                        ForEach(calendarController.calendars) { calendar in
+                            Toggle(isOn: calendarToggleBinding(for: calendar.id)) {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(Color(hex: calendarHexValue(calendar.colorHex)))
+                                        .frame(width: 8, height: 8)
+                                    Text(calendar.displayLabel)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(theme.textPrimary)
+                                }
+                            }
+                            .toggleStyle(.checkbox)
+                        }
+                    }
+                }
+
+                sectionDivider
+
+                Picker(s.t("Remind before meeting", "会前提醒时间"), selection: reminderLeadMinutesBinding) {
+                    Text(s.t("1 minute", "1 分钟")).tag(1)
+                    Text(s.t("2 minutes", "2 分钟")).tag(2)
+                    Text(s.t("5 minutes", "5 分钟")).tag(5)
+                }
+                .font(.system(size: 13))
+
+                Toggle(s.t("Only notify for meetings with attendees or video links", "仅提醒包含参会者或视频链接的日程"), isOn: reminderOnlyRealBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle(s.t("Skip all-day and declined events", "跳过全天和已拒绝的日程"), isOn: skipAllDayAndDeclinedBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle(s.t("Auto-select summary template from event", "根据日程自动选择总结模板"), isOn: autoSelectTemplateBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+
+                Toggle(s.t("Include attendees and agenda in AI notes", "将参会者和议程注入 AI 总结上下文"), isOn: injectCalendarContextBinding)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary)
+            }
+        }
+    }
+
     private var localModelSection: some View {
         settingsCard(title: s.t("Local Model (WhisperKit)", "本地模型 (WhisperKit)")) {
             VStack(alignment: .leading, spacing: 10) {
@@ -560,6 +650,26 @@ struct SettingsView: View {
                     }
                 )
 
+                sectionDivider
+
+                permissionRow(
+                    title: s.t("Calendars", "日历"),
+                    description: s.t("Needed to show upcoming Google Calendar events and send pre-meeting reminders.", "读取即将开始的 Google Calendar 日程并发送会前提醒。"),
+                    granted: permissions.calendarAuthorized,
+                    grantTitle: s.t("Grant Access", "授权"),
+                    grantAction: {
+                        Task {
+                            let granted = await permissions.requestCalendarPermission()
+                            if granted {
+                                await calendarController.refresh()
+                            }
+                        }
+                    },
+                    settingsAction: {
+                        permissions.openCalendarSettings()
+                    }
+                )
+
                 HStack {
                     Spacer()
                     Button(s.t("Refresh status", "刷新状态")) {
@@ -678,6 +788,37 @@ struct SettingsView: View {
     private var commandModeBinding: Binding<Bool> { settingBinding(\.enableSelectionCommandMode) }
     private var pauseMediaBinding: Binding<Bool> { settingBinding(\.pauseMediaDuringDictation) }
     private var restoreClipboardBinding: Binding<Bool> { settingBinding(\.restoreClipboardAfterPaste) }
+    private var calendarSyncEnabledBinding: Binding<Bool> { settingBinding(\.calendarSyncEnabled) }
+    private var reminderLeadMinutesBinding: Binding<Int> { settingBinding(\.meetingReminderLeadMinutes) }
+    private var reminderOnlyRealBinding: Binding<Bool> { settingBinding(\.reminderOnlyForRealMeetings) }
+    private var skipAllDayAndDeclinedBinding: Binding<Bool> { settingBinding(\.skipAllDayAndDeclinedEvents) }
+    private var autoSelectTemplateBinding: Binding<Bool> { settingBinding(\.autoSelectTemplateFromEvent) }
+    private var injectCalendarContextBinding: Binding<Bool> { settingBinding(\.injectCalendarContextIntoAI) }
+
+    private func calendarToggleBinding(for calendarID: String) -> Binding<Bool> {
+        Binding(
+            get: {
+                guard let enabled = controller.settings.enabledCalendarIDs else { return true }
+                return enabled.contains(calendarID)
+            },
+            set: { isEnabled in
+                controller.updateSettings { settings in
+                    var current = Set(settings.enabledCalendarIDs ?? calendarController.calendars.map(\.id))
+                    if isEnabled {
+                        current.insert(calendarID)
+                    } else {
+                        current.remove(calendarID)
+                    }
+                    settings.enabledCalendarIDs = Array(current).sorted()
+                }
+            }
+        )
+    }
+
+    private func calendarHexValue(_ hexString: String) -> UInt32 {
+        let cleaned = hexString.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        return UInt32(cleaned, radix: 16) ?? 0x8AB4F8
+    }
 
     private var hotkeysBinding: Binding<[HotkeyBinding]> {
         Binding(

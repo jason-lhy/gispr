@@ -12,6 +12,8 @@ final class AppContainer {
     let recorder = MicrophoneAudioRecorder()
     let controller: DictationSessionController
     let meetingController: MeetingSessionController
+    let calendarController: CalendarSyncController
+    let reminderWindowController: MeetingReminderWindowController
     let hotkeyMonitor: GlobalHotkeyMonitor
     let hudController: FloatingHUDController
 
@@ -32,8 +34,7 @@ final class AppContainer {
             contextProvider: ActiveAppContextMonitor(),
             refiner: GeminiTextRefinementService()
         )
-        self.controller = controller
-        self.meetingController = MeetingSessionController(
+        let meetingController = MeetingSessionController(
             capture: MeetingAudioCapture(),
             aiService: GeminiMeetingService(),
             localFallbackProvider: localProvider,
@@ -41,10 +42,31 @@ final class AppContainer {
             settingsProvider: { controller.settings },
             store: MeetingStore()
         )
+        let calendarController = CalendarSyncController(
+            permissions: permissions,
+            settingsProvider: { controller.settings },
+            activeCalendarEventIDProvider: { meetingController.activeCalendarEventID }
+        )
+        self.controller = controller
+        self.meetingController = meetingController
+        self.calendarController = calendarController
         self.hotkeyMonitor = GlobalHotkeyMonitor(bindings: controller.settings.hotkeys) { [weak controller] event in
             controller?.handleHotkeyEvent(event)
         }
         self.hudController = FloatingHUDController(controller: controller)
+        var startHandler: (@MainActor (CalendarEvent, Bool) -> Void)?
+        self.reminderWindowController = MeetingReminderWindowController(
+            calendarController: calendarController,
+            dictationController: controller
+        ) { event, openURL in
+            startHandler?(event, openURL)
+        }
+        startHandler = { [weak self] event, openURL in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.startMeetingFromCalendar(event, openURL: openURL)
+            }
+        }
         controller.onSettingsChanged = { [weak self] previous, updated in
             guard let self else { return }
             if previous.hotkeys != updated.hotkeys {
@@ -53,8 +75,34 @@ final class AppContainer {
             if previous.preferredMicrophoneUID != updated.preferredMicrophoneUID {
                 self.recorder.setPreferredDeviceUID(updated.preferredMicrophoneUID)
             }
+            if previous.calendarSyncEnabled != updated.calendarSyncEnabled
+                || previous.enabledCalendarIDs != updated.enabledCalendarIDs
+                || previous.meetingReminderLeadMinutes != updated.meetingReminderLeadMinutes
+                || previous.reminderOnlyForRealMeetings != updated.reminderOnlyForRealMeetings
+                || previous.skipAllDayAndDeclinedEvents != updated.skipAllDayAndDeclinedEvents {
+                self.calendarController.applySettingsChange()
+            }
         }
         self.hotkeyMonitor.start()
+    }
+
+    var activeMicrophoneDisplayName: String {
+        guard let uid = controller.settings.preferredMicrophoneUID,
+              let device = audioDevices.devices.first(where: { $0.id == uid }) else {
+            let s = AppStrings(language: controller.settings.appLanguage)
+            return s.t("System Default", "系统默认")
+        }
+        return device.name
+    }
+
+    func startMeetingFromCalendar(_ event: CalendarEvent, openURL: Bool) async {
+        calendarController.clearActiveReminderIfMatching(event.id)
+        if openURL, let url = event.meetingURL {
+            NSWorkspace.shared.open(url)
+        }
+        audioDevices.refresh()
+        await meetingController.startMeeting(from: event, microphoneName: activeMicrophoneDisplayName)
+        calendarController.evaluateRemindersNow()
     }
 
     var needsGeminiKeyWarning: Bool {
@@ -90,6 +138,9 @@ final class AppContainer {
     func refreshPermissionsAndHotkeys() {
         permissions.refresh()
         hotkeyMonitor.restartIfNeeded()
+        Task { @MainActor [weak self] in
+            await self?.calendarController.refresh()
+        }
     }
 }
 
@@ -119,6 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         container.recorder.prewarmIfAuthorized()
+
+        if container.controller.settings.calendarSyncEnabled && container.permissions.calendarAuthorized {
+            Task { @MainActor [weak self] in
+                await self?.container.calendarController.refresh()
+            }
+        }
 
         let settings = container.controller.settings
         if settings.engineMode != .geminiOnly || settings.meetingEngineMode == .localOnly {

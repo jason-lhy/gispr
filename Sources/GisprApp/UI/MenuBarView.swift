@@ -8,6 +8,7 @@ struct MenuBarView: View {
 
     private var controller: DictationSessionController { container.controller }
     private var meetingController: MeetingSessionController { container.meetingController }
+    private var calendarController: CalendarSyncController { container.calendarController }
     private var permissions: PermissionsManager { container.permissions }
     private var s: AppStrings { AppStrings(language: controller.settings.appLanguage) }
 
@@ -25,6 +26,10 @@ struct MenuBarView: View {
 
             if container.shouldShowMenuBarWarnings {
                 warningsSection
+            }
+
+            if !meetingController.isRecording, let upcoming = calendarController.nextImminentEvent {
+                upNextCard(for: upcoming)
             }
 
             if let failed = controller.lastFailedDictation, !isBusyProcessing {
@@ -156,6 +161,47 @@ struct MenuBarView: View {
             }
             Spacer()
         }
+    }
+
+    private func upNextCard(for event: CalendarEvent) -> some View {
+        let minutes = Int(ceil(event.startDate.timeIntervalSinceNow / 60))
+        let label = minutes <= 0 ? s.t("NOW", "进行中") : s.t("IN \(minutes)M", "\(minutes) 分钟后")
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("\(s.t("UP NEXT", "即将开始")) · \(label)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.orange)
+                Spacer()
+                if let platform = event.videoPlatform {
+                    Text(platform.shortLabel)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.blue)
+                }
+            }
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(event.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Text(event.calendarName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button(event.meetingURL != nil ? s.t("Join & Rec", "加入并录") : s.t("Record", "录制")) {
+                    Task {
+                        await container.startMeetingFromCalendar(event, openURL: event.meetingURL != nil)
+                    }
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .buttonStyle(.borderedProminent)
+                .tint(GisprTheme.accent)
+                .controlSize(.mini)
+            }
+        }
+        .padding(9)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var warningsSection: some View {

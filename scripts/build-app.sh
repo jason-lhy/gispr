@@ -61,6 +61,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
   <string>Gispr needs microphone access to record your voice for dictation and meetings.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Gispr captures system audio during meetings to transcribe remote participants.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Gispr reads your calendars to show upcoming meetings, send reminders, and enrich meeting notes with attendee names and agenda details.</string>
 </dict>
 </plist>
 EOF

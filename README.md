@@ -32,6 +32,7 @@ Gispr is a native macOS app for voice dictation and meeting notes that uses loca
 - Switch summary models directly in the Meetings toolbar and regenerate notes to compare outputs.
 - Ask multi-turn questions about a meeting transcript with streaming replies, fenced code blocks, copy buttons, and automatic scrolling.
 - Search meetings, rename titles inline, reveal saved audio folders in Finder, and export notes as `.md` files.
+- Sync calendars through macOS EventKit (including Google Calendar accounts added in **System Settings**) to list upcoming events, send non-activating meeting reminders, open video links with **Join & Record**, and pass attendee names and agendas into Gemini summaries.
 
 ![Gispr Meetings Ask chat showing Markdown formatting and a copyable Slack update code block](docs/screenshots/meetings-ask.png)
 
@@ -65,6 +66,7 @@ open dist/Gispr.app
 6. Grant **Microphone** access for recording.
 7. Grant **Accessibility** access for auto-paste and `CGEventTap` shortcut handling.
 8. Grant **Screen & System Audio Recording** access to capture remote participants in Meetings.
+9. Grant **Calendars** access if you want upcoming meetings, reminders, and attendee context.
 
 ## Configure engines and models
 
@@ -115,7 +117,7 @@ Run only the unit test suite with Swift Package Manager.
 swift test
 ```
 
-At this commit, `swift test` passes 88 tests in 14 suites.
+At this commit, `swift test` passes 92 tests in 15 suites.
 
 ## License
 

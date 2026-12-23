@@ -139,6 +139,14 @@ struct MainWorkspaceView: View {
                     Circle()
                         .fill(GisprTheme.accent)
                         .frame(width: 6, height: 6)
+                } else if item == .meetings, !container.calendarController.todayEvents.isEmpty {
+                    Text("\(container.calendarController.todayEvents.count)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.geminiBadgeText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(theme.geminiBadgeBg, in: Capsule())
                 } else if item == .settings, container.needsSetupAttention {
                     Circle()
                         .fill(theme.warningText)

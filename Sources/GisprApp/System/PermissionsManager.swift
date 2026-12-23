@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
+import EventKit
 import Observation
 
 @MainActor
@@ -10,6 +11,7 @@ final class PermissionsManager {
     private(set) var microphoneAuthorized = false
     private(set) var accessibilityTrusted = false
     private(set) var screenRecordingAuthorized = false
+    private(set) var calendarAuthorized = false
 
     init() {
         refresh()
@@ -19,6 +21,7 @@ final class PermissionsManager {
         microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         accessibilityTrusted = AXIsProcessTrusted()
         screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
+        calendarAuthorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
 
     func requestMicrophonePermission() async -> Bool {
@@ -48,6 +51,30 @@ final class PermissionsManager {
         screenRecordingAuthorized = CGRequestScreenCaptureAccess()
     }
 
+    func requestCalendarPermission() async -> Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        switch status {
+        case .fullAccess:
+            calendarAuthorized = true
+            return true
+        case .notDetermined:
+            let store = EKEventStore()
+            do {
+                let granted = try await store.requestFullAccessToEvents()
+                calendarAuthorized = granted
+                return granted
+            } catch {
+                calendarAuthorized = false
+                return false
+            }
+        case .writeOnly, .denied, .restricted:
+            openCalendarSettings()
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     func openMicrophoneSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else {
             return
@@ -64,6 +91,13 @@ final class PermissionsManager {
 
     func openScreenRecordingSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openCalendarSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") else {
             return
         }
         NSWorkspace.shared.open(url)

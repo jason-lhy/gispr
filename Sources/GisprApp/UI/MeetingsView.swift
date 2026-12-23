@@ -11,6 +11,8 @@ struct MeetingsView: View {
     @State private var titleDraft = ""
     @State private var searchText = ""
     @State private var selectedMeetingID: UUID?
+    @State private var selectedUpcomingEventID: String?
+    @State private var isAgendaExpanded = true
     @State private var detailTab: DetailTab
     @State private var isEditingTitle = false
     @State private var titleEditDraft = ""
@@ -32,6 +34,7 @@ struct MeetingsView: View {
 
     private var theme: GisprTheme { GisprTheme(colorScheme: colorScheme) }
     private var meetingController: MeetingSessionController { container.meetingController }
+    private var calendarController: CalendarSyncController { container.calendarController }
     private var permissions: PermissionsManager { container.permissions }
     private var s: AppStrings { AppStrings(language: container.controller.settings.appLanguage) }
 
@@ -42,12 +45,19 @@ struct MeetingsView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
-                if !meetingController.meetings.isEmpty {
+                let todayCount = calendarController.todayEvents.count
+                if todayCount > 0 || !meetingController.meetings.isEmpty {
                     let totalDuration = meetingController.meetings.reduce(0) { $0 + $1.durationSeconds }
-                    Text(s.t(
-                        "\(meetingController.meetings.count) recordings · \(MeetingRecord.formatDuration(totalDuration))",
-                        "\(meetingController.meetings.count) 条录音 · \(MeetingRecord.formatDuration(totalDuration))"
-                    ))
+                    let metaText = todayCount > 0
+                        ? s.t(
+                            "\(todayCount) upcoming · \(meetingController.meetings.count) recorded · \(MeetingRecord.formatDuration(totalDuration))",
+                            "今日 \(todayCount) 场 · \(meetingController.meetings.count) 条录音 · \(MeetingRecord.formatDuration(totalDuration))"
+                        )
+                        : s.t(
+                            "\(meetingController.meetings.count) recordings · \(MeetingRecord.formatDuration(totalDuration))",
+                            "\(meetingController.meetings.count) 条录音 · \(MeetingRecord.formatDuration(totalDuration))"
+                        )
+                    Text(metaText)
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(theme.textTertiary)
@@ -85,7 +95,10 @@ struct MeetingsView: View {
         .onAppear {
             permissions.refresh()
             container.audioDevices.refresh()
-            if selectedMeetingID == nil {
+            if permissions.calendarAuthorized && container.controller.settings.calendarSyncEnabled {
+                Task { await calendarController.refresh() }
+            }
+            if selectedMeetingID == nil && selectedUpcomingEventID == nil {
                 selectedMeetingID = meetingController.meetings.first?.id
             }
         }
@@ -94,7 +107,9 @@ struct MeetingsView: View {
                meetingController.meetings.contains(where: { $0.id == selected }) {
                 return
             }
-            selectedMeetingID = meetingController.meetings.first?.id
+            if selectedUpcomingEventID == nil {
+                selectedMeetingID = meetingController.meetings.first?.id
+            }
         }
     }
 
@@ -195,78 +210,147 @@ struct MeetingsView: View {
                 }
 
             case .idle, .failed:
-                HStack(spacing: 8) {
-                    TextField(s.t("Meeting title (optional)", "会议标题（可选）"), text: $titleDraft)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(theme.textPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                if let event = selectedUpcomingEvent {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color(hex: Self.hexValue(from: event.calendarColorHex)))
+                                .frame(width: 6, height: 6)
+                            Text(eventCountdownLabel(for: event))
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.geminiBadgeText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(theme.geminiBadgeBg, in: RoundedRectangle(cornerRadius: 6))
+
+                        Text(event.title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(theme.textPrimary)
+                            .lineLimit(1)
+
+                        Spacer()
+
+                        Text(s.t(
+                            "Template: \(s.meetingTemplateName(event.recommendedTemplate))",
+                            "模板：\(s.meetingTemplateName(event.recommendedTemplate))"
+                        ))
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4.5)
+                        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        )
+
+                        Button {
+                            selectedUpcomingEventID = nil
+                            selectedMeetingID = meetingController.meetings.first?.id
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(theme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(s.t("Unlink event", "取消关联日程"))
+
+                        Button {
+                            Task {
+                                await container.startMeetingFromCalendar(event, openURL: event.meetingURL != nil)
+                                selectedUpcomingEventID = nil
+                                selectedMeetingID = meetingController.meetings.first?.id
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(GisprTheme.accent)
+                                    .frame(width: 7, height: 7)
+                                Text(event.meetingURL != nil ? s.t("Join & Record", "加入并录音") : s.t("Record Event", "录制此会议"))
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundStyle(theme.pillText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        TextField(s.t("Meeting title (optional)", "会议标题（可选）"), text: $titleDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            )
+
+                        Picker("", selection: Bindable(meetingController).selectedTemplate) {
+                            ForEach(MeetingSummaryTemplate.allCases) { template in
+                                Text(s.meetingTemplateName(template)).tag(template)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+
+                        HStack(spacing: 5) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(theme.localBadgeText)
+                            Text(activeMicrophoneName)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
                         .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
                                 .strokeBorder(theme.border, lineWidth: 1)
                         )
+                        .help(s.t("Configured in Settings -> Microphone", "可在 设置 -> 麦克风 中修改"))
 
-                    Picker("", selection: Bindable(meetingController).selectedTemplate) {
-                        ForEach(MeetingSummaryTemplate.allCases) { template in
-                            Text(s.meetingTemplateName(template)).tag(template)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-
-                    HStack(spacing: 5) {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(theme.localBadgeText)
-                        Text(activeMicrophoneName)
-                            .font(.system(size: 11.5))
+                        Toggle(s.t("System Audio", "系统音频"), isOn: Bindable(meetingController).captureSystemAudio)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12))
                             .foregroundStyle(theme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5.5)
-                    .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7)
-                            .strokeBorder(theme.border, lineWidth: 1)
-                    )
-                    .help(s.t("Configured in Settings -> Microphone", "可在 设置 -> 麦克风 中修改"))
+                            .fixedSize()
 
-                    Toggle(s.t("System Audio", "系统音频"), isOn: Bindable(meetingController).captureSystemAudio)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.textSecondary)
-                        .fixedSize()
-
-                    Button {
-                        let submittedTitle = titleDraft
-                        titleDraft = ""
-                        let micLabel = activeMicrophoneName
-                        Task {
-                            await meetingController.startMeeting(
-                                title: submittedTitle,
-                                template: meetingController.selectedTemplate,
-                                microphoneName: micLabel
-                            )
-                            selectedMeetingID = meetingController.meetings.first?.id
+                        Button {
+                            let submittedTitle = titleDraft
+                            titleDraft = ""
+                            let micLabel = activeMicrophoneName
+                            Task {
+                                await meetingController.startMeeting(
+                                    title: submittedTitle,
+                                    template: meetingController.selectedTemplate,
+                                    microphoneName: micLabel
+                                )
+                                selectedMeetingID = meetingController.meetings.first?.id
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(GisprTheme.accent)
+                                    .frame(width: 7, height: 7)
+                                Text(s.t("Record Meeting", "开始录制会议"))
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundStyle(theme.pillText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7))
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(GisprTheme.accent)
-                                .frame(width: 7, height: 7)
-                            Text(s.t("Record Meeting", "开始录制会议"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                        .foregroundStyle(theme.pillText)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
 
                 if case .failed(_, let message) = meetingController.state {
@@ -374,7 +458,7 @@ struct MeetingsView: View {
                 .fill(theme.borderSubtle)
                 .frame(height: 1)
 
-            if filteredMeetings.isEmpty {
+            if filteredUpcomingEvents.isEmpty && filteredMeetings.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "waveform.and.person.filled")
                         .font(.title3)
@@ -386,51 +470,120 @@ struct MeetingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 3) {
-                        ForEach(filteredMeetings) { meeting in
-                            let isSelected = selectedMeeting?.id == meeting.id
-                            Button {
-                                selectedMeetingID = meeting.id
-                                isEditingTitle = false
-                                meetingController.clearAskError()
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(meeting.title)
-                                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                                        .foregroundStyle(theme.textPrimary)
-                                        .lineLimit(1)
-                                    HStack(spacing: 5) {
-                                        Text(meeting.createdAt, style: .date)
-                                        Text(MeetingRecord.formatDuration(meeting.durationSeconds))
-                                            .monospacedDigit()
-                                        Text(s.meetingTemplateName(meeting.summaryTemplate))
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundStyle(theme.textSecondary)
-                                            .padding(.horizontal, 4)
-                                            .padding(.vertical, 1)
-                                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 4))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 4)
-                                                    .strokeBorder(theme.border, lineWidth: 1)
-                                            )
-                                        Spacer()
-                                        Circle()
-                                            .fill(statusColor(for: meeting.status))
-                                            .frame(width: 6, height: 6)
-                                    }
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(theme.textTertiary)
-                                }
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        if !filteredUpcomingEvents.isEmpty {
+                            Text(s.t("UPCOMING", "即将开始"))
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(0.6)
+                                .foregroundStyle(theme.textTertiary)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .fill(isSelected ? theme.selection : .clear)
-                                )
-                                .contentShape(Rectangle())
+                                .padding(.top, 6)
+                                .padding(.bottom, 2)
+
+                            ForEach(filteredUpcomingEvents) { event in
+                                let isSelected = selectedUpcomingEventID == event.id
+                                Button {
+                                    selectedUpcomingEventID = event.id
+                                    selectedMeetingID = nil
+                                    isEditingTitle = false
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(Color(hex: Self.hexValue(from: event.calendarColorHex)))
+                                            .frame(width: 3, height: 30)
+
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(event.title)
+                                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                                .foregroundStyle(theme.textPrimary)
+                                                .lineLimit(1)
+                                            HStack(spacing: 5) {
+                                                Text(eventCountdownLabel(for: event))
+                                                    .foregroundStyle(isImminent(event) ? theme.warningText : theme.textTertiary)
+                                                    .monospacedDigit()
+                                                if let platform = event.videoPlatform {
+                                                    Text(platform.shortLabel)
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                        .foregroundStyle(theme.geminiBadgeText)
+                                                        .padding(.horizontal, 4)
+                                                        .padding(.vertical, 1)
+                                                        .background(theme.geminiBadgeBg, in: RoundedRectangle(cornerRadius: 4))
+                                                }
+                                                Spacer()
+                                            }
+                                            .font(.system(size: 10))
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .fill(isSelected ? theme.selection : .clear)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                        }
+
+                        if !filteredMeetings.isEmpty {
+                            if !filteredUpcomingEvents.isEmpty {
+                                Text(s.t("RECORDED", "已录制"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .tracking(0.6)
+                                    .foregroundStyle(theme.textTertiary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, 10)
+                                    .padding(.bottom, 2)
+                            }
+
+                            ForEach(filteredMeetings) { meeting in
+                                let isSelected = selectedUpcomingEventID == nil && selectedMeeting?.id == meeting.id
+                                Button {
+                                    selectedUpcomingEventID = nil
+                                    selectedMeetingID = meeting.id
+                                    isEditingTitle = false
+                                    meetingController.clearAskError()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(meeting.title)
+                                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                            .foregroundStyle(theme.textPrimary)
+                                            .lineLimit(1)
+                                        HStack(spacing: 5) {
+                                            Text(meeting.createdAt, style: .date)
+                                            Text(MeetingRecord.formatDuration(meeting.durationSeconds))
+                                                .monospacedDigit()
+                                            Text(s.meetingTemplateName(meeting.summaryTemplate))
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(theme.textSecondary)
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 1)
+                                                .background(theme.surface, in: RoundedRectangle(cornerRadius: 4))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 4)
+                                                        .strokeBorder(theme.border, lineWidth: 1)
+                                                )
+                                            Spacer()
+                                            Circle()
+                                                .fill(statusColor(for: meeting.status))
+                                                .frame(width: 6, height: 6)
+                                        }
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(theme.textTertiary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .fill(isSelected ? theme.selection : .clear)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     .padding(7)
@@ -441,7 +594,9 @@ struct MeetingsView: View {
 
     @ViewBuilder
     private var meetingDetailPane: some View {
-        if let meeting = selectedMeeting {
+        if let event = selectedUpcomingEvent {
+            upcomingEventDetailPane(for: event)
+        } else if let meeting = selectedMeeting {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -534,6 +689,10 @@ struct MeetingsView: View {
                     }
                     .buttonStyle(.plain)
                     .help(s.t("Delete meeting and saved audio", "删除会议及已保存音频"))
+                }
+
+                if !meeting.attendees.isEmpty || !meeting.calendarNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    calendarContextStrip(attendees: meeting.attendees, notes: meeting.calendarNotes)
                 }
 
                 if case .failed(let errorMessage) = meeting.status {
@@ -1001,6 +1160,182 @@ struct MeetingsView: View {
                     .strokeBorder(theme.border, lineWidth: 1)
             )
             .buttonStyle(.plain)
+    }
+
+    private var selectedUpcomingEvent: CalendarEvent? {
+        guard let selectedUpcomingEventID else { return nil }
+        return calendarController.upcomingEvents.first { $0.id == selectedUpcomingEventID }
+    }
+
+    private var filteredUpcomingEvents: [CalendarEvent] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return calendarController.upcomingEvents }
+        return calendarController.upcomingEvents.filter { event in
+            event.title.lowercased().contains(query)
+                || event.calendarName.lowercased().contains(query)
+                || event.attendees.contains { $0.preferredName.lowercased().contains(query) }
+        }
+    }
+
+    private func isImminent(_ event: CalendarEvent) -> Bool {
+        let delta = event.startDate.timeIntervalSinceNow
+        return delta <= 15 * 60 && event.endDate > Date()
+    }
+
+    private func eventCountdownLabel(for event: CalendarEvent) -> String {
+        let now = Date()
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        let deltaMinutes = Int(ceil(event.startDate.timeIntervalSince(now) / 60))
+        if event.startDate <= now && event.endDate > now {
+            return s.t("Now", "进行中")
+        }
+        if deltaMinutes > 0 && deltaMinutes <= 30 {
+            return s.t("In \(deltaMinutes)m", "\(deltaMinutes) 分钟后")
+        }
+        return "\(formatter.string(from: event.startDate))-\(formatter.string(from: event.endDate))"
+    }
+
+    private func upcomingEventDetailPane(for event: CalendarEvent) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(event.title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                        Text(s.meetingTemplateName(event.recommendedTemplate))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(theme.geminiBadgeText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(theme.geminiBadgeBg, in: Capsule())
+                    }
+                    HStack(spacing: 7) {
+                        Text(eventCountdownLabel(for: event))
+                            .monospacedDigit()
+                        Text("·")
+                        Text(event.calendarName)
+                        if let platform = event.videoPlatform {
+                            Text("·")
+                            Text(platform.shortLabel)
+                                .foregroundStyle(theme.geminiBadgeText)
+                        }
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textSecondary)
+                }
+
+                Spacer()
+
+                if let url = event.meetingURL {
+                    actionButton(label: s.t("Open Link", "打开链接")) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+
+                Button {
+                    Task {
+                        await container.startMeetingFromCalendar(event, openURL: event.meetingURL != nil)
+                        selectedUpcomingEventID = nil
+                        selectedMeetingID = meetingController.meetings.first?.id
+                    }
+                } label: {
+                    Text(event.meetingURL != nil ? s.t("Join & Record", "加入并录音") : s.t("Record Event", "录制此会议"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.pillText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .disabled(meetingController.isRecording || meetingController.isProcessing)
+            }
+
+            if !event.attendees.isEmpty || !event.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                calendarContextStrip(attendees: event.attendees, notes: event.notes)
+            }
+
+            Spacer()
+
+            VStack(spacing: 8) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.title2)
+                    .foregroundStyle(theme.textTertiary)
+                Text(s.t("Ready to record this scheduled meeting", "准备录制此日程会议"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+                Text(s.t(
+                    "Gispr links the recording to this event, picks the recommended summary template, and shares attendee names with Gemini for accurate action item owners.",
+                    "Gispr 会将录音关联到此日程，自动匹配总结模板，并把参会者姓名提供给 Gemini 以提高待办负责人识别准确率。"
+                ))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+            }
+            .frame(maxWidth: .infinity)
+
+            Spacer()
+        }
+        .padding(16)
+    }
+
+    private func calendarContextStrip(attendees: [CalendarAttendee], notes: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !attendees.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text(s.t("ATTENDEES", "参会者"))
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(theme.textTertiary)
+
+                        ForEach(attendees, id: \.self) { attendee in
+                            Text(attendee.preferredName)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(theme.surfaceSubtle, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(theme.border, lineWidth: 1)
+                                )
+                        }
+                    }
+                }
+            }
+
+            let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedNotes.isEmpty {
+                DisclosureGroup(
+                    s.t("Calendar agenda & notes", "日程议程与备注"),
+                    isExpanded: $isAgendaExpanded
+                ) {
+                    Text(trimmedNotes)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                        .textSelection(.enabled)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(theme.borderSubtle, lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    private static func hexValue(from hexString: String) -> UInt32 {
+        let cleaned = hexString.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        return UInt32(cleaned, radix: 16) ?? 0x8AB4F8
     }
 
     private var filteredMeetings: [MeetingRecord] {
