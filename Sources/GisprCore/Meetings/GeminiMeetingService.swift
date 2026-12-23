@@ -12,6 +12,7 @@ public protocol MeetingAIService: Sendable {
         title: String,
         transcript: String,
         template: MeetingSummaryTemplate,
+        context: MeetingContextHint?,
         modelID: String,
         apiKey: String
     ) async throws -> String
@@ -191,6 +192,7 @@ public struct GeminiMeetingService: MeetingAIService {
         title: String,
         transcript: String,
         template: MeetingSummaryTemplate = .general,
+        context: MeetingContextHint? = nil,
         modelID: String,
         apiKey: String
     ) async throws -> String {
@@ -207,8 +209,22 @@ public struct GeminiMeetingService: MeetingAIService {
         Use these headings only when relevant:
         \(template.sectionInstructions)
         Use Markdown task checkboxes (`- [ ]`) for action items and include owners or due dates only if stated in the transcript.
+        If calendar attendees are provided, use their exact names for matching speakers or owners without inventing unstated assignments.
         Do not invent facts or omit concrete commitments.
         """
+
+        var userParts: [String] = ["Meeting title: \(title)"]
+        if let context, !context.isEmpty {
+            if !context.attendees.isEmpty {
+                userParts.append("Calendar attendees: \(context.attendees.joined(separator: ", "))")
+            }
+            let trimmedAgenda = context.agendaNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedAgenda.isEmpty {
+                let capped = String(trimmedAgenda.prefix(1200))
+                userParts.append("Calendar agenda:\n\(capped)")
+            }
+        }
+        userParts.append("Transcript:\n\(cleanTranscript)")
 
         let body: [String: Any] = [
             "systemInstruction": [
@@ -217,7 +233,7 @@ public struct GeminiMeetingService: MeetingAIService {
             "contents": [
                 [
                     "parts": [
-                        ["text": "Meeting title: \(title)\n\nTranscript:\n\(cleanTranscript)"],
+                        ["text": userParts.joined(separator: "\n\n")],
                     ],
                 ],
             ],

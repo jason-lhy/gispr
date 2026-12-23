@@ -298,6 +298,59 @@ struct MeetingSessionControllerTests {
         #expect(controller.meetings.first!.qaEntries.count == 1)
         #expect(controller.meetings.first!.qaEntries[0].answer == "Launch next Tuesday.")
     }
+
+    @Test func startMeetingFromCalendarEventPopulatesMetadataAndInjectsAIContext() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gispr-meet-cal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = MeetingStore(directory: dir)
+        let capture = FakeMeetingCapture(chunksToReturn: [
+            MeetingChunk(index: 0, fileName: "chunk-000.wav", startOffsetSeconds: 0, durationSeconds: 60),
+        ])
+        let ai = FakeMeetingAI(
+            chunkTexts: ["Maya: Let's review the release checklist."],
+            summary: "### Summary\nDone."
+        )
+        let controller = MeetingSessionController(
+            capture: capture,
+            aiService: ai,
+            apiKeyReader: TestKeyReader(key: "key-123"),
+            settingsProvider: { AppSettings(customVocabulary: ["Gispr"]) },
+            store: store
+        )
+
+        let event = CalendarEvent(
+            id: "evt-123",
+            calendarID: "work",
+            calendarName: "Work (Google)",
+            title: "Q2 Sprint Retro",
+            startDate: Date(),
+            endDate: Date().addingTimeInterval(1800),
+            attendees: [
+                CalendarAttendee(displayName: "Maya Lin", email: "maya@example.com"),
+                CalendarAttendee(displayName: "Alex Chen", email: "alex@example.com"),
+            ],
+            notes: "Cover latency and Calendar sync.",
+            meetingURL: URL(string: "https://meet.google.com/abc-defg-hij")
+        )
+
+        await controller.startMeeting(from: event, microphoneName: "Studio Mic")
+        #expect(controller.activeCalendarEventID == "evt-123")
+        #expect(controller.meetings.first?.summaryTemplate == .retro)
+        #expect(controller.meetings.first?.calendarName == "Work (Google)")
+        #expect(controller.meetings.first?.attendees.count == 2)
+
+        await controller.stopAndProcessMeeting()
+        #expect(controller.activeCalendarEventID == nil)
+        #expect(ai.lastVocabulary.contains("Maya Lin"))
+        #expect(ai.lastVocabulary.contains("Alex Chen"))
+        #expect(ai.lastContext?.attendees == ["Maya Lin", "Alex Chen"])
+        #expect(ai.lastContext?.agendaNotes == "Cover latency and Calendar sync.")
+
+        let exported = controller.meetings.first!.exportMarkdown()
+        #expect(exported.contains("- Calendar: Work (Google)"))
+        #expect(exported.contains("- Attendees: Maya Lin, Alex Chen"))
+    }
 }
 
 private final class FakeMeetingCapture: MeetingAudioCaptureProtocol, @unchecked Sendable {
@@ -333,6 +386,8 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     var lastTranscribeModelID: String?
     var lastSummaryModelID: String?
     var lastTemplate: MeetingSummaryTemplate?
+    var lastContext: MeetingContextHint?
+    var lastVocabulary: [String] = []
     var streamingChunks: [String]?
     var onBeforeFinishStream: (@Sendable () async -> Void)?
     private var chunkCallIndex = 0
@@ -345,6 +400,7 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
     func transcribeChunk(fileURL: URL, modelID: String, customVocabulary: [String], apiKey: String) async throws -> String {
         transcribeCallCount += 1
         lastTranscribeModelID = modelID
+        lastVocabulary = customVocabulary
         if shouldFailTranscribe {
             throw TranscriptionError.networkError("Offline")
         }
@@ -357,10 +413,12 @@ private final class FakeMeetingAI: MeetingAIService, @unchecked Sendable {
         title: String,
         transcript: String,
         template: MeetingSummaryTemplate,
+        context: MeetingContextHint?,
         modelID: String,
         apiKey: String
     ) async throws -> String {
         lastTemplate = template
+        lastContext = context
         lastSummaryModelID = modelID
         return summary
     }

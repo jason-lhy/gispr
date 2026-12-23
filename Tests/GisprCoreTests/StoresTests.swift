@@ -32,6 +32,13 @@ struct StoresTests {
             enableSelectionCommandMode: false,
             restoreClipboardAfterPaste: false,
             pauseMediaDuringDictation: false,
+            calendarSyncEnabled: false,
+            enabledCalendarIDs: ["work-google"],
+            meetingReminderLeadMinutes: 5,
+            reminderOnlyForRealMeetings: false,
+            skipAllDayAndDeclinedEvents: false,
+            autoSelectTemplateFromEvent: false,
+            injectCalendarContextIntoAI: false,
             maxHistoryEntries: 25
         )
         try store.save(updated)
@@ -92,6 +99,13 @@ struct StoresTests {
         #expect(loadedSettings.meetingSummaryModelPreset == .flash38)
         #expect(loadedSettings.meetingSummaryCustomModelID == "")
         #expect(loadedSettings.pauseMediaDuringDictation == true)
+        #expect(loadedSettings.calendarSyncEnabled == true)
+        #expect(loadedSettings.enabledCalendarIDs == nil)
+        #expect(loadedSettings.meetingReminderLeadMinutes == 2)
+        #expect(loadedSettings.reminderOnlyForRealMeetings == true)
+        #expect(loadedSettings.skipAllDayAndDeclinedEvents == true)
+        #expect(loadedSettings.autoSelectTemplateFromEvent == true)
+        #expect(loadedSettings.injectCalendarContextIntoAI == true)
         #expect(loadedSettings.snippets.isEmpty)
         #expect(loadedSettings.autoSpaceCJKAndLatin == true)
         #expect(loadedSettings.stripTrailingPeriodForShortText == false)

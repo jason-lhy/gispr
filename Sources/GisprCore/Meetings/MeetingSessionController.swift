@@ -26,6 +26,7 @@ public final class MeetingSessionController {
     public private(set) var pendingAskMeetingID: UUID?
     public private(set) var pendingAskQuestion: String?
     public private(set) var streamingAskAnswer: String = ""
+    public private(set) var activeCalendarEventID: String?
 
     private let capture: MeetingAudioCaptureProtocol
     private let aiService: MeetingAIService
@@ -67,9 +68,24 @@ public final class MeetingSessionController {
     }
 
     public func startMeeting(
+        from event: CalendarEvent,
+        microphoneName: String = ""
+    ) async {
+        let settings = settingsProvider()
+        let template = settings.autoSelectTemplateFromEvent ? event.recommendedTemplate : selectedTemplate
+        await startMeeting(
+            title: event.title,
+            template: template,
+            microphoneName: microphoneName,
+            calendarEvent: event
+        )
+    }
+
+    public func startMeeting(
         title: String? = nil,
         template: MeetingSummaryTemplate? = nil,
-        microphoneName: String = ""
+        microphoneName: String = "",
+        calendarEvent: CalendarEvent? = nil
     ) async {
         switch state {
         case .recording, .processing:
@@ -93,6 +109,13 @@ public final class MeetingSessionController {
             captureSystemAudio: includeSystem,
             microphoneName: microphoneName,
             summaryTemplate: resolvedTemplate,
+            calendarEventID: calendarEvent?.id,
+            calendarName: calendarEvent?.calendarName,
+            scheduledStart: calendarEvent?.startDate,
+            scheduledEnd: calendarEvent?.endDate,
+            attendees: calendarEvent?.attendees ?? [],
+            meetingURL: calendarEvent?.meetingURL?.absoluteString,
+            calendarNotes: calendarEvent?.notes ?? "",
             status: .recording
         )
 
@@ -109,6 +132,7 @@ public final class MeetingSessionController {
                 }
             }
             activeMeetingID = meetingID
+            activeCalendarEventID = calendarEvent?.id
             micLevel = 0
             systemAudioLevel = 0
             if let updated = try? store.upsert(record) {
@@ -134,6 +158,7 @@ public final class MeetingSessionController {
         }
 
         activeMeetingID = nil
+        activeCalendarEventID = nil
         micLevel = 0
         systemAudioLevel = 0
 
@@ -167,6 +192,7 @@ public final class MeetingSessionController {
     public func cancelMeeting() async {
         guard let meetingID = activeMeetingID else { return }
         activeMeetingID = nil
+        activeCalendarEventID = nil
         micLevel = 0
         systemAudioLevel = 0
         await capture.cancelCapture()
@@ -204,14 +230,17 @@ public final class MeetingSessionController {
             return
         }
 
+        let currentSettings = settingsProvider()
         let resolvedTemplate = template ?? record.summaryTemplate
-        let resolvedSummaryModelID = settingsProvider().resolvedMeetingSummaryModelID
+        let resolvedSummaryModelID = currentSettings.resolvedMeetingSummaryModelID
+        let contextHint = Self.contextHint(for: record, settings: currentSettings)
         state = .processing(meetingID: meetingID, stage: .summarizing)
         do {
             let summary = try await aiService.summarizeMeeting(
                 title: record.title,
                 transcript: record.transcript,
                 template: resolvedTemplate,
+                context: contextHint,
                 modelID: resolvedSummaryModelID,
                 apiKey: apiKey
             )
@@ -344,6 +373,7 @@ public final class MeetingSessionController {
                     url: chunkURL,
                     chunkDuration: chunk.durationSeconds,
                     settings: currentSettings,
+                    extraVocabulary: Self.extraVocabulary(for: record, settings: currentSettings),
                     apiKey: apiKey
                 )
                 if !text.isEmpty {
@@ -390,12 +420,14 @@ public final class MeetingSessionController {
         }
 
         let resolvedSummaryModelID = currentSettings.resolvedMeetingSummaryModelID
+        let contextHint = Self.contextHint(for: record, settings: currentSettings)
         state = .processing(meetingID: record.id, stage: .summarizing)
         do {
             let summary = try await aiService.summarizeMeeting(
                 title: record.title,
                 transcript: fullTranscript,
                 template: record.summaryTemplate,
+                context: contextHint,
                 modelID: resolvedSummaryModelID,
                 apiKey: apiKey
             )
@@ -415,10 +447,12 @@ public final class MeetingSessionController {
         url: URL,
         chunkDuration: TimeInterval,
         settings: AppSettings,
+        extraVocabulary: [String],
         apiKey: String
     ) async throws -> (text: String, modelID: String, isLocal: Bool) {
         let localProvider = self.localFallbackProvider
         let service = self.aiService
+        let combinedVocabulary = AppSettings.normalizeVocabulary(settings.normalizedVocabulary + extraVocabulary)
 
         let meetingModelID = settings.resolvedMeetingTranscribeModelID
         let routed: RoutedOutcome<(text: String, modelID: String)>
@@ -430,7 +464,7 @@ public final class MeetingSessionController {
                     let text = try await service.transcribeChunk(
                         fileURL: url,
                         modelID: meetingModelID,
-                        customVocabulary: settings.normalizedVocabulary,
+                        customVocabulary: combinedVocabulary,
                         apiKey: key
                     )
                     return (text: text, modelID: meetingModelID)
@@ -444,7 +478,7 @@ public final class MeetingSessionController {
                         audio: clip,
                         modelID: settings.localModelPreset.variantID,
                         usesDedicatedTranscribeConfig: false,
-                        customVocabulary: settings.normalizedVocabulary,
+                        customVocabulary: combinedVocabulary,
                         engineMode: .localOnly,
                         localModelVariant: settings.localModelPreset.variantID
                     )
@@ -457,6 +491,20 @@ public final class MeetingSessionController {
         }
 
         return (routed.value.text, routed.value.modelID, routed.backend == .local)
+    }
+
+    private static func extraVocabulary(for record: MeetingRecord, settings: AppSettings) -> [String] {
+        guard settings.injectCalendarContextIntoAI else { return [] }
+        return record.attendees.map(\.preferredName).filter { !$0.isEmpty }
+    }
+
+    private static func contextHint(for record: MeetingRecord, settings: AppSettings) -> MeetingContextHint? {
+        guard settings.injectCalendarContextIntoAI else { return nil }
+        let hint = MeetingContextHint(
+            attendees: record.attendees.map(\.preferredName).filter { !$0.isEmpty },
+            agendaNotes: record.calendarNotes
+        )
+        return hint.isEmpty ? nil : hint
     }
 
     private func saveRecord(_ record: MeetingRecord) {

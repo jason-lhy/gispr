@@ -134,6 +134,13 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
     public var transcriptModelID: String
     public var summaryModelID: String
     public var qaEntries: [MeetingQAEntry]
+    public var calendarEventID: String?
+    public var calendarName: String?
+    public var scheduledStart: Date?
+    public var scheduledEnd: Date?
+    public var attendees: [CalendarAttendee]
+    public var meetingURL: String?
+    public var calendarNotes: String
     public var status: MeetingRecordStatus
 
     public init(
@@ -150,6 +157,13 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         transcriptModelID: String = "",
         summaryModelID: String = "",
         qaEntries: [MeetingQAEntry] = [],
+        calendarEventID: String? = nil,
+        calendarName: String? = nil,
+        scheduledStart: Date? = nil,
+        scheduledEnd: Date? = nil,
+        attendees: [CalendarAttendee] = [],
+        meetingURL: String? = nil,
+        calendarNotes: String = "",
         status: MeetingRecordStatus = .recording
     ) {
         self.id = id
@@ -165,6 +179,13 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.transcriptModelID = transcriptModelID
         self.summaryModelID = summaryModelID
         self.qaEntries = qaEntries
+        self.calendarEventID = calendarEventID
+        self.calendarName = calendarName
+        self.scheduledStart = scheduledStart
+        self.scheduledEnd = scheduledEnd
+        self.attendees = attendees
+        self.meetingURL = meetingURL
+        self.calendarNotes = calendarNotes
         self.status = status
     }
 
@@ -182,6 +203,13 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         case transcriptModelID
         case summaryModelID
         case qaEntries
+        case calendarEventID
+        case calendarName
+        case scheduledStart
+        case scheduledEnd
+        case attendees
+        case meetingURL
+        case calendarNotes
         case status
     }
 
@@ -200,6 +228,13 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         self.transcriptModelID = try container.decodeIfPresent(String.self, forKey: .transcriptModelID) ?? ""
         self.summaryModelID = try container.decodeIfPresent(String.self, forKey: .summaryModelID) ?? ""
         self.qaEntries = try container.decodeIfPresent([MeetingQAEntry].self, forKey: .qaEntries) ?? []
+        self.calendarEventID = try container.decodeIfPresent(String.self, forKey: .calendarEventID)
+        self.calendarName = try container.decodeIfPresent(String.self, forKey: .calendarName)
+        self.scheduledStart = try container.decodeIfPresent(Date.self, forKey: .scheduledStart)
+        self.scheduledEnd = try container.decodeIfPresent(Date.self, forKey: .scheduledEnd)
+        self.attendees = try container.decodeIfPresent([CalendarAttendee].self, forKey: .attendees) ?? []
+        self.meetingURL = try container.decodeIfPresent(String.self, forKey: .meetingURL)
+        self.calendarNotes = try container.decodeIfPresent(String.self, forKey: .calendarNotes) ?? ""
         self.status = try container.decodeIfPresent(MeetingRecordStatus.self, forKey: .status) ?? .completed
     }
 
@@ -219,6 +254,13 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
             "- Template: \(summaryTemplate.displayName)",
         ]
 
+        if let calendarName, !calendarName.isEmpty {
+            sections.append("- Calendar: \(calendarName)")
+        }
+        let attendeeNames = attendees.map(\.preferredName).filter { !$0.isEmpty }
+        if !attendeeNames.isEmpty {
+            sections.append("- Attendees: \(attendeeNames.joined(separator: ", "))")
+        }
         if !microphoneName.isEmpty {
             sections.append("- Microphone: \(microphoneName)")
         }

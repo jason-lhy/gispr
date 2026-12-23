@@ -56,6 +56,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var enableSelectionCommandMode: Bool
     public var restoreClipboardAfterPaste: Bool
     public var pauseMediaDuringDictation: Bool
+    public var calendarSyncEnabled: Bool
+    public var enabledCalendarIDs: [String]?
+    public var meetingReminderLeadMinutes: Int
+    public var reminderOnlyForRealMeetings: Bool
+    public var skipAllDayAndDeclinedEvents: Bool
+    public var autoSelectTemplateFromEvent: Bool
+    public var injectCalendarContextIntoAI: Bool
     public var maxHistoryEntries: Int
 
     public init(
@@ -81,6 +88,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         enableSelectionCommandMode: Bool = true,
         restoreClipboardAfterPaste: Bool = true,
         pauseMediaDuringDictation: Bool = true,
+        calendarSyncEnabled: Bool = true,
+        enabledCalendarIDs: [String]? = nil,
+        meetingReminderLeadMinutes: Int = 2,
+        reminderOnlyForRealMeetings: Bool = true,
+        skipAllDayAndDeclinedEvents: Bool = true,
+        autoSelectTemplateFromEvent: Bool = true,
+        injectCalendarContextIntoAI: Bool = true,
         maxHistoryEntries: Int = 50
     ) {
         self.appLanguage = appLanguage
@@ -105,6 +119,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.enableSelectionCommandMode = enableSelectionCommandMode
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
         self.pauseMediaDuringDictation = pauseMediaDuringDictation
+        self.calendarSyncEnabled = calendarSyncEnabled
+        self.enabledCalendarIDs = enabledCalendarIDs
+        self.meetingReminderLeadMinutes = max(0, min(30, meetingReminderLeadMinutes))
+        self.reminderOnlyForRealMeetings = reminderOnlyForRealMeetings
+        self.skipAllDayAndDeclinedEvents = skipAllDayAndDeclinedEvents
+        self.autoSelectTemplateFromEvent = autoSelectTemplateFromEvent
+        self.injectCalendarContextIntoAI = injectCalendarContextIntoAI
         self.maxHistoryEntries = maxHistoryEntries
     }
 
@@ -132,6 +153,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case enableSelectionCommandMode
         case restoreClipboardAfterPaste
         case pauseMediaDuringDictation
+        case calendarSyncEnabled
+        case enabledCalendarIDs
+        case meetingReminderLeadMinutes
+        case reminderOnlyForRealMeetings
+        case skipAllDayAndDeclinedEvents
+        case autoSelectTemplateFromEvent
+        case injectCalendarContextIntoAI
         case maxHistoryEntries
     }
 
@@ -168,6 +196,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.enableSelectionCommandMode = try container.decodeIfPresent(Bool.self, forKey: .enableSelectionCommandMode) ?? true
         self.restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
         self.pauseMediaDuringDictation = try container.decodeIfPresent(Bool.self, forKey: .pauseMediaDuringDictation) ?? true
+        self.calendarSyncEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarSyncEnabled) ?? true
+        self.enabledCalendarIDs = try container.decodeIfPresent([String].self, forKey: .enabledCalendarIDs)
+        self.meetingReminderLeadMinutes = try container.decodeIfPresent(Int.self, forKey: .meetingReminderLeadMinutes) ?? 2
+        self.reminderOnlyForRealMeetings = try container.decodeIfPresent(Bool.self, forKey: .reminderOnlyForRealMeetings) ?? true
+        self.skipAllDayAndDeclinedEvents = try container.decodeIfPresent(Bool.self, forKey: .skipAllDayAndDeclinedEvents) ?? true
+        self.autoSelectTemplateFromEvent = try container.decodeIfPresent(Bool.self, forKey: .autoSelectTemplateFromEvent) ?? true
+        self.injectCalendarContextIntoAI = try container.decodeIfPresent(Bool.self, forKey: .injectCalendarContextIntoAI) ?? true
         self.maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? 50
     }
 
@@ -195,6 +230,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(enableSelectionCommandMode, forKey: .enableSelectionCommandMode)
         try container.encode(restoreClipboardAfterPaste, forKey: .restoreClipboardAfterPaste)
         try container.encode(pauseMediaDuringDictation, forKey: .pauseMediaDuringDictation)
+        try container.encode(calendarSyncEnabled, forKey: .calendarSyncEnabled)
+        try container.encodeIfPresent(enabledCalendarIDs, forKey: .enabledCalendarIDs)
+        try container.encode(meetingReminderLeadMinutes, forKey: .meetingReminderLeadMinutes)
+        try container.encode(reminderOnlyForRealMeetings, forKey: .reminderOnlyForRealMeetings)
+        try container.encode(skipAllDayAndDeclinedEvents, forKey: .skipAllDayAndDeclinedEvents)
+        try container.encode(autoSelectTemplateFromEvent, forKey: .autoSelectTemplateFromEvent)
+        try container.encode(injectCalendarContextIntoAI, forKey: .injectCalendarContextIntoAI)
         try container.encode(maxHistoryEntries, forKey: .maxHistoryEntries)
     }
 
