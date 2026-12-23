@@ -52,6 +52,17 @@ Gispr is a native macOS app for voice dictation and meeting notes that uses loca
 
 Swift Package Manager fetches `argmax-oss-swift` (`WhisperKit` and `SpeakerKit`) from `Package.swift` automatically during the first build.
 
+## Download
+
+Download the latest Apple Silicon (`arm64`) `.dmg` from [GitHub Releases](https://github.com/jason-lhy/gispr/releases/latest), open it, and drag **Gispr.app** into **Applications**.
+
+The prebuilt release is ad-hoc signed rather than notarized with a Developer ID certificate. If macOS Gatekeeper blocks the first launch, clear the quarantine flag and open the app:
+
+```bash
+xattr -cr /Applications/Gispr.app
+open /Applications/Gispr.app
+```
+
 ## Build and run
 
 Run the build script to compile the release app bundle and launch Gispr.

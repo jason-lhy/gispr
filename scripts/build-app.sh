@@ -2,6 +2,8 @@
 set -euo pipefail
 
 CONFIG="${1:-release}"
+VERSION="${GISPR_VERSION:-1.0.0}"
+BUILD_NUMBER="${GISPR_BUILD_NUMBER:-1}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/Gispr.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -32,7 +34,7 @@ cp "$EXECUTABLE" "$MACOS_DIR/GisprApp"
 chmod +x "$MACOS_DIR/GisprApp"
 cp "$ICON_ICNS" "$RESOURCES_DIR/AppIcon.icns"
 
-cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
+cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -52,9 +54,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSMicrophoneUsageDescription</key>
