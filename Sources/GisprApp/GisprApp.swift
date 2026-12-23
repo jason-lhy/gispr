@@ -220,6 +220,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return raw.isEmpty ? nil : raw
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        container.permissions.refresh()
+        if container.controller.settings.calendarSyncEnabled && container.permissions.calendarAuthorized {
+            Task { @MainActor [weak self] in
+                await self?.container.calendarController.refresh()
+            }
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showMainWindow()
         return true

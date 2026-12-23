@@ -5,7 +5,16 @@ import GisprCore
 
 final class EventKitCalendarProvider: CalendarProvider, @unchecked Sendable {
     private let lock = NSLock()
-    private let store = EKEventStore()
+    private var store: EKEventStore?
+
+    private func authorizedStoreLocked() -> EKEventStore {
+        if let existing = store {
+            return existing
+        }
+        let fresh = EKEventStore()
+        store = fresh
+        return fresh
+    }
 
     func listCalendars() async -> [CalendarSourceInfo] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
@@ -13,7 +22,16 @@ final class EventKitCalendarProvider: CalendarProvider, @unchecked Sendable {
         }
 
         return lock.withLock {
-            store.calendars(for: .event)
+            var activeStore = authorizedStoreLocked()
+            activeStore.refreshSourcesIfNecessary()
+            var ekCalendars = activeStore.calendars(for: .event)
+            if ekCalendars.isEmpty {
+                activeStore = EKEventStore()
+                store = activeStore
+                activeStore.refreshSourcesIfNecessary()
+                ekCalendars = activeStore.calendars(for: .event)
+            }
+            return ekCalendars
                 .map { calendar in
                     CalendarSourceInfo(
                         id: calendar.calendarIdentifier,
@@ -38,8 +56,18 @@ final class EventKitCalendarProvider: CalendarProvider, @unchecked Sendable {
         }
 
         return lock.withLock {
-            let predicate = store.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
-            return store.events(matching: predicate).compactMap { ekEvent -> CalendarEvent? in
+            var activeStore = authorizedStoreLocked()
+            activeStore.refreshSourcesIfNecessary()
+            var predicate = activeStore.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
+            var matched = activeStore.events(matching: predicate)
+            if matched.isEmpty && activeStore.calendars(for: .event).isEmpty {
+                activeStore = EKEventStore()
+                store = activeStore
+                activeStore.refreshSourcesIfNecessary()
+                predicate = activeStore.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
+                matched = activeStore.events(matching: predicate)
+            }
+            return matched.compactMap { ekEvent -> CalendarEvent? in
                 guard let start = ekEvent.startDate,
                       let end = ekEvent.endDate else {
                     return nil

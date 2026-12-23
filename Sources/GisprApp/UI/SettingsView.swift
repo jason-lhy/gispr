@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import GisprCore
 import SwiftUI
 
@@ -403,6 +404,17 @@ struct SettingsView: View {
 
                 if !permissions.calendarAuthorized {
                     HStack(spacing: 8) {
+                        Text(calendarPermissionStatusLabel)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.warningText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(theme.warningBg, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(theme.warningBorder, lineWidth: 1)
+                            )
+
                         Button(s.t("Grant Calendar Access", "授权访问日历")) {
                             Task {
                                 let granted = await permissions.requestCalendarPermission()
@@ -418,28 +430,88 @@ struct SettingsView: View {
                         .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6))
                         .buttonStyle(.plain)
 
+                        Button(s.t("Open Settings", "打开系统设置")) {
+                            permissions.openCalendarSettings()
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        )
+                        .buttonStyle(.plain)
+
                         Spacer()
                     }
-                } else if !calendarController.calendars.isEmpty {
-                    sectionDivider
+                } else {
+                    HStack(spacing: 8) {
+                        Text(s.t(
+                            "Calendar access granted · \(calendarController.calendars.count) calendars",
+                            "已授权访问日历 · \(calendarController.calendars.count) 个日历"
+                        ))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.localBadgeText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(theme.localBadgeBg, in: Capsule())
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(s.t("Calendars", "选择日历"))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(theme.textSecondary)
+                        Spacer()
 
-                        ForEach(calendarController.calendars) { calendar in
-                            Toggle(isOn: calendarToggleBinding(for: calendar.id)) {
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(Color(hex: calendarHexValue(calendar.colorHex)))
-                                        .frame(width: 8, height: 8)
-                                    Text(calendar.displayLabel)
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(theme.textPrimary)
-                                }
+                        Button {
+                            Task {
+                                permissions.refresh()
+                                await calendarController.refresh()
                             }
-                            .toggleStyle(.checkbox)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10.5))
+                                Text(s.t("Refresh", "刷新"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .foregroundStyle(theme.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(theme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if calendarController.calendars.isEmpty {
+                        Text(s.t(
+                            "No calendars found yet. Add Google Calendar under System Settings > Internet Accounts, enable Calendars, then click Refresh.",
+                            "暂未发现日历。请在「系统设置 > 互联网账户」添加 Google 账号并勾选日历，然后点击刷新。"
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textSecondary)
+                    } else {
+                        sectionDivider
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(s.t("Calendars", "选择日历"))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(theme.textSecondary)
+
+                            ForEach(calendarController.calendars) { calendar in
+                                Toggle(isOn: calendarToggleBinding(for: calendar.id)) {
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(Color(hex: calendarHexValue(calendar.colorHex)))
+                                            .frame(width: 8, height: 8)
+                                        Text(calendar.displayLabel)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(theme.textPrimary)
+                                    }
+                                }
+                                .toggleStyle(.checkbox)
+                            }
                         }
                     }
                 }
@@ -735,7 +807,14 @@ struct SettingsView: View {
                     .foregroundStyle(theme.textSecondary)
             }
             Spacer()
-            if !granted {
+            if granted {
+                Text(s.t("Granted", "已授权"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.localBadgeText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(theme.localBadgeBg, in: Capsule())
+            } else {
                 Button(grantTitle, action: grantAction)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(theme.pillText)
@@ -755,6 +834,16 @@ struct SettingsView: View {
                         .strokeBorder(theme.border, lineWidth: 1)
                 )
                 .buttonStyle(.plain)
+        }
+    }
+
+    private var calendarPermissionStatusLabel: String {
+        switch permissions.calendarStatus {
+        case .notDetermined: s.t("Not requested", "未请求")
+        case .writeOnly: s.t("Full access required", "需要完全访问权限")
+        case .denied, .restricted: s.t("Denied", "已拒绝")
+        case .fullAccess: s.t("Granted", "已授权")
+        @unknown default: s.t("Not granted", "未授权")
         }
     }
 

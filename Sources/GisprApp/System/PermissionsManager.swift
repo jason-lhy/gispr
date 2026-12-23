@@ -12,6 +12,7 @@ final class PermissionsManager {
     private(set) var accessibilityTrusted = false
     private(set) var screenRecordingAuthorized = false
     private(set) var calendarAuthorized = false
+    private(set) var calendarStatus: EKAuthorizationStatus = .notDetermined
 
     init() {
         refresh()
@@ -21,7 +22,8 @@ final class PermissionsManager {
         microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         accessibilityTrusted = AXIsProcessTrusted()
         screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
-        calendarAuthorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        calendarStatus = EKEventStore.authorizationStatus(for: .event)
+        calendarAuthorized = (calendarStatus == .fullAccess)
     }
 
     func requestMicrophonePermission() async -> Bool {
@@ -53,6 +55,7 @@ final class PermissionsManager {
 
     func requestCalendarPermission() async -> Bool {
         let status = EKEventStore.authorizationStatus(for: .event)
+        calendarStatus = status
         switch status {
         case .fullAccess:
             calendarAuthorized = true
@@ -61,9 +64,11 @@ final class PermissionsManager {
             let store = EKEventStore()
             do {
                 let granted = try await store.requestFullAccessToEvents()
-                calendarAuthorized = granted
-                return granted
+                calendarStatus = EKEventStore.authorizationStatus(for: .event)
+                calendarAuthorized = granted || calendarStatus == .fullAccess
+                return calendarAuthorized
             } catch {
+                calendarStatus = EKEventStore.authorizationStatus(for: .event)
                 calendarAuthorized = false
                 return false
             }
