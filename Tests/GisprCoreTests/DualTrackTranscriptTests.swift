@@ -930,7 +930,11 @@ private final class ParallelTrackingDualTrackAI: MeetingAIService, @unchecked Se
         defer {
             stateLock.withLock { $0.active -= 1 }
         }
-        try await Task.sleep(for: .milliseconds(80))
+        // Hold the first track until the second arrives, so slow machines still observe the overlap.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while maxConcurrency < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
         if hint.role == .microphone {
             // In compacted timeline: span 0 is 0..2.5s, span 1 is 2.5..5.5s (11.5..14.5s orig)
             return [MeetingTranscriptSegment(startSeconds: 3.0, endSeconds: 4.5, speakerKey: "Me", source: .me, text: "Late reply.")]

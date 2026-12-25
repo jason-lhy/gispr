@@ -448,7 +448,10 @@ struct DictationSessionControllerTests {
         )
 
         controller.handleHotkeyEvent(.hotkeyDown(at: 1.0))
-        try? await Task.sleep(for: .milliseconds(15))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while controller.activeSelectionLength == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
         #expect(controller.activeSelectionLength == "fix login bug".count)
 
         controller.handleHotkeyEvent(.hotkeyUp(at: 2.0))
