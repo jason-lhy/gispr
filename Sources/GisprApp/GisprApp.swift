@@ -31,7 +31,10 @@ final class AppContainer {
             apiKeyReader: keychain,
             settingsStore: SettingsStore(),
             historyStore: HistoryStore(),
-            mediaController: SystemMediaController(),
+            mediaController: NowPlayingMediaController(
+                readNowPlayingState: { await SystemNowPlayingReader.readState() },
+                postPlayPauseKey: { await SystemMediaKey.postPlayPauseKey() }
+            ),
             soundPlayer: SoundCuePlayer(),
             contextProvider: ActiveAppContextMonitor(),
             refiner: GeminiTextRefinementService()
