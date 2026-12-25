@@ -138,7 +138,7 @@ Run only the unit test suite with Swift Package Manager.
 swift test
 ```
 
-At this commit, `swift test` passes 113 tests in 17 suites.
+At this commit, `swift test` passes 115 tests in 18 suites.
 
 ## License
 

@@ -6,19 +6,6 @@ import GisprCore
 import IOKit.hidsystem
 
 final class SystemMediaController: MediaPlaybackControllerProtocol, @unchecked Sendable {
-    private static let ignoredBundleIDs: Set<String> = [
-        "com.gispr.app",
-        "com.apple.systemsoundserver",
-        "com.apple.coreaudiod",
-        "com.apple.Siri",
-        "com.apple.AccessibilityVisualsAgent",
-        "com.apple.audio.AudioComponentRegistrar",
-        "com.apple.FaceTime",
-        "us.zoom.xos",
-        "com.microsoft.teams2",
-        "com.hnc.Discord"
-    ]
-
     func pauseIfPlaying() async -> Bool {
         guard hasActiveMediaOutput() else { return false }
         await postPlayPauseMediaKey()
@@ -31,7 +18,7 @@ final class SystemMediaController: MediaPlaybackControllerProtocol, @unchecked S
 
     private func hasActiveMediaOutput() -> Bool {
         if let active = activeOutputBundleIDs() {
-            return active.contains { !Self.ignoredBundleIDs.contains($0) }
+            return MediaOutputDetector.containsMediaOutput(in: active)
         }
         return isDefaultOutputRunningSomewhere()
     }
