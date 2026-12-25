@@ -13,7 +13,7 @@ Gispr is a native macOS app for voice dictation and meeting notes that uses loca
 - Bind multiple shortcuts at once, including modifier keys, modifier combos, `F1` to `F20`, middle click, and side mouse buttons.
 - Run offline on Apple Silicon with WhisperKit (`large-v3-turbo`, `small`, or `base`), or use the Gemini API.
 - Transcribe mixed Chinese and English speech in the original languages without translating.
-- Pause active system audio when dictation starts and resume playback when recording ends.
+- Pause playing media when dictation starts and resume it when recording ends.
 - Apply **Vocabulary** terms and **Snippets** expansion rules after transcription.
 - Adapt punctuation and tone to chat, code, or document apps, and edit selected text by voice in Command Mode.
 - Optionally polish local transcripts with Gemini Flash-Lite when an API key is available.
@@ -138,7 +138,7 @@ Run only the unit test suite with Swift Package Manager.
 swift test
 ```
 
-At this commit, `swift test` passes 115 tests in 18 suites.
+At this commit, `swift test` passes 117 tests in 18 suites.
 
 ## License
 
