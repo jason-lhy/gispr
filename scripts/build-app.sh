@@ -2,8 +2,8 @@
 set -euo pipefail
 
 CONFIG="${1:-release}"
-VERSION="${GISPR_VERSION:-1.0.1}"
-BUILD_NUMBER="${GISPR_BUILD_NUMBER:-2}"
+VERSION="${GISPR_VERSION:-1.0.2}"
+BUILD_NUMBER="${GISPR_BUILD_NUMBER:-3}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/Gispr.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
