@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-${GISPR_VERSION:-1.0.0}}"
+VERSION="${1:-${GISPR_VERSION:-1.0.1}}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/Gispr.app"
 DMG_PATH="$ROOT_DIR/dist/Gispr-${VERSION}-arm64.dmg"
